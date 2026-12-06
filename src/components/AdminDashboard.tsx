@@ -1,0 +1,2288 @@
+import { useMemo, useState } from 'react';
+import type { FormEvent } from 'react';
+import {
+  Activity,
+  Database,
+  Download,
+  HardHat,
+  IdCard,
+  KeyRound,
+  LogOut,
+  PackageCheck,
+  Pencil,
+  Plus,
+  Printer,
+  QrCode,
+  Search,
+  Shield,
+  Trash2,
+  Truck,
+  UserCheck,
+  UserPlus,
+  Users,
+  Wrench,
+  X,
+} from 'lucide-react';
+import type {
+  AppStatePayload,
+  AuditCategory,
+  AuthUser,
+  Employee,
+  Machine,
+  OperatorInvite,
+  OperatorRecord,
+  Visitor,
+} from '../types';
+import {
+  createEmployeeFs,
+  createMachineFs,
+  createOperatorInviteFs,
+  createOperatorWithCredentialsFs,
+  createPartReleaseFs,
+  createVisitorFs,
+  deleteEmployeeFs,
+  deleteMachineFs,
+  deleteOperatorInviteFs,
+  seedDemoDataFs,
+  toggleOperatorActiveFs,
+  updateEmployeeFs,
+} from '../lib/firestoreService';
+import { formatCpf, formatDateTime, formatTime } from '../lib/format';
+import { getSystemRoleForCargo, LISTA_PROFISSOES, MARCAS_FROTA } from '../constants/catalogs';
+import { QrCodeImage } from './QrCodeImage';
+import { PWAInstallButton } from './PWAInstallButton';
+
+type AdminTab =
+  | 'monitor'
+  | 'funcionarios'
+  | 'maquinas'
+  | 'pecas'
+  | 'visitantes'
+  | 'operadores';
+
+interface AdminDashboardProps {
+  user: AuthUser;
+  state: AppStatePayload;
+  onFatalError: (err: Error) => void;
+  onLogout: () => void;
+}
+
+function isStructuredFirestoreError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  try {
+    const parsed = JSON.parse(err.message) as { operationType?: string; error?: string };
+    return Boolean(parsed && parsed.operationType && parsed.error);
+  } catch {
+    return false;
+  }
+}
+
+const CATEGORY_LABELS: Record<AuditCategory, string> = {
+  funcionario: 'Funcionário',
+  frota: 'Frota & Obra',
+  terceiro: 'Terceiro',
+  peca: 'Peças / NF',
+  guarita: 'Guarita',
+};
+
+export function AdminDashboard({
+  user,
+  state,
+  onFatalError,
+  onLogout,
+}: AdminDashboardProps) {
+  const [activeTab, setActiveTab] = useState<AdminTab>('monitor');
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  // Monitor filters
+  const [logSearch, setLogSearch] = useState('');
+  const [logCategory, setLogCategory] = useState<'todos' | AuditCategory>('todos');
+
+  // Employee form & QR modal
+  const [empSearch, setEmpSearch] = useState('');
+  const [customCargoMode, setCustomCargoMode] = useState(false);
+  const [empForm, setEmpForm] = useState({
+    nome: '',
+    cpf: '',
+    matricula: '',
+    cargo: '',
+    setor: '',
+    turno: '07:00 - 17:00',
+  });
+  const [empAccessForm, setEmpAccessForm] = useState({
+    enabled: true,
+    email: '',
+    senha: '',
+    role: 'porteiro' as 'porteiro' | 'admin',
+  });
+  const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
+  const [editCustomCargoMode, setEditCustomCargoMode] = useState(false);
+  const [editEmpForm, setEditEmpForm] = useState({
+    nome: '',
+    cpf: '',
+    matricula: '',
+    cargo: '',
+    setor: '',
+    turno: '07:00 - 17:00',
+  });
+  const [editEmpAccessForm, setEditEmpAccessForm] = useState({
+    enabled: false,
+    email: '',
+    senha: '',
+    role: 'porteiro' as 'porteiro' | 'admin',
+  });
+  const [deletingEmployee, setDeletingEmployee] = useState<Employee | null>(null);
+  const [badgeModal, setBadgeModal] = useState<{
+    title: string;
+    subtitle: string;
+    code: string;
+    details: string[];
+  } | null>(null);
+
+  // Machine form
+  const [maqSearch, setMaqSearch] = useState('');
+  const [maqForm, setMaqForm] = useState({
+    codigo: '',
+    marca: '',
+    modelo: '',
+    placa: '',
+    horimetro: '',
+    obraPadrao: '',
+  });
+
+  // Parts / NF form
+  const [partSearch, setPartSearch] = useState('');
+  const [partForm, setPartForm] = useState({
+    nf: '',
+    descricao: '',
+    quantidade: '',
+    destino: '',
+    observacao: '',
+  });
+
+  // Visitors form
+  const [visSearch, setVisSearch] = useState('');
+  const [visForm, setVisForm] = useState({
+    nome: '',
+    documento: '',
+    empresa: '',
+    motivo: '',
+    responsavel: '',
+    placa: '',
+    dataPrevista: 'Hoje',
+  });
+
+  // Operators form (Credentials or Google Invite)
+  const [opAuthMethod, setOpAuthMethod] = useState<'credentials' | 'google'>('credentials');
+  const [opForm, setOpForm] = useState({
+    nome: '',
+    email: '',
+    cpf: '',
+    senha: '',
+    role: 'porteiro' as 'admin' | 'porteiro',
+  });
+
+  const stats = useMemo(() => {
+    const funcDentro = state.employees.filter((e) => e.status === 'dentro').length;
+    const maqFora = state.machines.filter((m) => m.status === 'obra').length;
+    const maqPatio = state.machines.length - maqFora;
+    const visDentro = state.visitors.filter((v) => v.status === 'dentro').length;
+    const visAguardando = state.visitors.filter((v) => v.status === 'aguardando').length;
+    const pecasLiberadas = state.parts.filter((p) => p.status === 'liberado').length;
+    const pecasPendentes = state.parts.filter((p) => p.status === 'pendente').length;
+    return {
+      funcDentro,
+      funcTotal: state.employees.length,
+      maqFora,
+      maqPatio,
+      visDentro,
+      visAguardando,
+      pecasLiberadas,
+      pecasPendentes,
+    };
+  }, [state]);
+
+  const filteredLogs = useMemo(() => {
+    const q = logSearch.trim().toLowerCase();
+    return state.auditLogs.filter((log) => {
+      if (logCategory !== 'todos' && log.categoria !== logCategory) return false;
+      if (!q) return true;
+      return (
+        log.acao.toLowerCase().includes(q) ||
+        log.alvo.toLowerCase().includes(q) ||
+        log.detalhes.toLowerCase().includes(q) ||
+        log.operadorNome.toLowerCase().includes(q)
+      );
+    });
+  }, [state.auditLogs, logSearch, logCategory]);
+
+  const filteredEmployees = useMemo(() => {
+    const q = empSearch.trim().toLowerCase();
+    if (!q) return state.employees;
+    return state.employees.filter(
+      (e) =>
+        e.nome.toLowerCase().includes(q) ||
+        e.qrCode.toLowerCase().includes(q) ||
+        e.matricula.toLowerCase().includes(q) ||
+        e.setor.toLowerCase().includes(q)
+    );
+  }, [state.employees, empSearch]);
+
+  const filteredMachines = useMemo(() => {
+    const q = maqSearch.trim().toLowerCase();
+    if (!q) return state.machines;
+    return state.machines.filter(
+      (m) =>
+        m.nome.toLowerCase().includes(q) ||
+        m.codigo.toLowerCase().includes(q) ||
+        m.placa.toLowerCase().includes(q) ||
+        m.qrCode.toLowerCase().includes(q)
+    );
+  }, [state.machines, maqSearch]);
+
+  const filteredParts = useMemo(() => {
+    const q = partSearch.trim().toLowerCase();
+    if (!q) return state.parts;
+    return state.parts.filter(
+      (p) =>
+        p.nf.toLowerCase().includes(q) ||
+        p.descricao.toLowerCase().includes(q) ||
+        p.destino.toLowerCase().includes(q) ||
+        p.qrCode.toLowerCase().includes(q)
+    );
+  }, [state.parts, partSearch]);
+
+  const filteredVisitors = useMemo(() => {
+    const q = visSearch.trim().toLowerCase();
+    if (!q) return state.visitors;
+    return state.visitors.filter(
+      (v) =>
+        v.nome.toLowerCase().includes(q) ||
+        v.empresa.toLowerCase().includes(q) ||
+        v.documento.toLowerCase().includes(q) ||
+        v.qrCode.toLowerCase().includes(q)
+    );
+  }, [state.visitors, visSearch]);
+
+  function notify(type: 'ok' | 'err', text: string) {
+    setFeedback({ type, text });
+    window.setTimeout(() => {
+      setFeedback((prev) => (prev?.text === text ? null : prev));
+    }, 4500);
+  }
+
+  function exportLogsCsv() {
+    const header = ['Data/Hora', 'Categoria', 'Ação', 'Alvo', 'Detalhes', 'Operador', 'Perfil'];
+    const rows = filteredLogs.map((l) => [
+      formatDateTime(l.timestamp),
+      CATEGORY_LABELS[l.categoria],
+      l.acao,
+      l.alvo,
+      l.detalhes,
+      l.operadorNome,
+      l.operadorRole === 'admin' ? 'RH/Admin' : 'Porteiro',
+    ]);
+    const csv = [header, ...rows]
+      .map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(';'))
+      .join('\n');
+    const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `auditoria-portaria-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function handleActionError(err: unknown, fallback: string) {
+    if (isStructuredFirestoreError(err)) {
+      onFatalError(err as Error);
+      return;
+    }
+    notify('err', err instanceof Error ? err.message : fallback);
+  }
+
+  async function handleSeedDemoData() {
+    setSubmitting(true);
+    try {
+      await seedDemoDataFs(user);
+      notify('ok', 'Dados iniciais de demonstração carregados no Firestore.');
+    } catch (err) {
+      handleActionError(err, 'Erro ao carregar dados iniciais.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleCreateEmployee(e: FormEvent) {
+    e.preventDefault();
+    setSubmitting(true);
+    try {
+      const eligibleRole = getSystemRoleForCargo(empForm.cargo);
+      const shouldProvisionAccess = Boolean(eligibleRole && empAccessForm.enabled);
+
+      await createEmployeeFs(
+        user,
+        state.employees,
+        empForm,
+        shouldProvisionAccess
+          ? {
+              existingOperators: state.operators,
+              access: {
+                enabled: true,
+                email: empAccessForm.email,
+                senha: empAccessForm.senha,
+                role: empAccessForm.role,
+              },
+            }
+          : undefined
+      );
+      setEmpForm({ nome: '', cpf: '', matricula: '', cargo: '', setor: '', turno: '07:00 - 17:00' });
+      setEmpAccessForm({ enabled: true, email: '', senha: '', role: 'porteiro' });
+      setCustomCargoMode(false);
+      notify(
+        'ok',
+        shouldProvisionAccess
+          ? 'Funcionário cadastrado, crachá QR gerado e login de acesso liberado.'
+          : 'Funcionário cadastrado e crachá QR Code gerado.'
+      );
+    } catch (err) {
+      handleActionError(err, 'Erro ao cadastrar funcionário.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  function openEditEmployee(emp: Employee) {
+    const knownCargos = Object.values(LISTA_PROFISSOES).flat();
+    setEditCustomCargoMode(Boolean(emp.cargo && !knownCargos.includes(emp.cargo)));
+    setEditEmpForm({
+      nome: emp.nome,
+      cpf: emp.cpf,
+      matricula: emp.matricula,
+      cargo: emp.cargo,
+      setor: emp.setor,
+      turno: emp.turno || '07:00 - 17:00',
+    });
+    setEditEmpAccessForm({
+      enabled: false,
+      email: '',
+      senha: '',
+      role: getSystemRoleForCargo(emp.cargo) || 'porteiro',
+    });
+    setEditingEmployee(emp);
+  }
+
+  async function handleUpdateEmployee(e: FormEvent) {
+    e.preventDefault();
+    if (!editingEmployee) return;
+    setSubmitting(true);
+    try {
+      const eligibleRole = getSystemRoleForCargo(editEmpForm.cargo);
+      const existingOp = state.operators.find((op) => op.cpf && op.cpf === editEmpForm.cpf);
+      const shouldProvisionAccess = Boolean(
+        eligibleRole && !existingOp && editEmpAccessForm.enabled
+      );
+
+      await updateEmployeeFs(
+        user,
+        state.employees,
+        editingEmployee,
+        editEmpForm,
+        shouldProvisionAccess
+          ? {
+              existingOperators: state.operators,
+              access: {
+                enabled: true,
+                email: editEmpAccessForm.email,
+                senha: editEmpAccessForm.senha,
+                role: editEmpAccessForm.role,
+              },
+            }
+          : undefined
+      );
+      const updatedName = editEmpForm.nome.trim() || editingEmployee.nome;
+      setEditingEmployee(null);
+      notify(
+        'ok',
+        shouldProvisionAccess
+          ? `Cadastro de ${updatedName} atualizado e login de acesso criado.`
+          : `Cadastro de ${updatedName} atualizado com sucesso.`
+      );
+    } catch (err) {
+      handleActionError(err, 'Erro ao atualizar funcionário.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleDeleteEmployee(emp: Employee) {
+    setSubmitting(true);
+    try {
+      await deleteEmployeeFs(user, emp);
+      setDeletingEmployee(null);
+      notify('ok', `Cadastro de ${emp.nome} removido.`);
+    } catch (err) {
+      handleActionError(err, 'Erro ao remover funcionário.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleCreateMachine(e: FormEvent) {
+    e.preventDefault();
+    setSubmitting(true);
+    try {
+      const marcaSelecionada = maqForm.marca.trim();
+      const modeloDigitado = maqForm.modelo.trim();
+      const matchedCategory =
+        Object.entries(MARCAS_FROTA).find(([, brands]) =>
+          brands.includes(marcaSelecionada)
+        )?.[0] || Object.keys(MARCAS_FROTA)[0];
+
+      await createMachineFs(user, state.machines, {
+        codigo: maqForm.codigo,
+        nome: `${marcaSelecionada} - ${modeloDigitado}`,
+        placa: maqForm.placa,
+        categoria: matchedCategory,
+        marca: marcaSelecionada,
+        obraPadrao: maqForm.obraPadrao,
+        horimetro: maqForm.horimetro,
+      });
+      setMaqForm({
+        codigo: '',
+        marca: '',
+        modelo: '',
+        placa: '',
+        horimetro: '',
+        obraPadrao: '',
+      });
+      notify('ok', 'Equipamento/veículo adicionado à frota.');
+    } catch (err) {
+      handleActionError(err, 'Erro ao cadastrar patrimônio.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleDeleteMachine(maq: Machine) {
+    setSubmitting(true);
+    try {
+      await deleteMachineFs(user, maq);
+      notify('ok', `${maq.codigo} removido da frota ativa.`);
+    } catch (err) {
+      handleActionError(err, 'Erro ao remover equipamento.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleCreatePart(e: FormEvent) {
+    e.preventDefault();
+    setSubmitting(true);
+    try {
+      await createPartReleaseFs(user, state.parts, partForm);
+      setPartForm({ nf: '', descricao: '', quantidade: '', destino: '', observacao: '' });
+      notify('ok', 'Autorização de liberação enviada para conferência da portaria.');
+    } catch (err) {
+      handleActionError(err, 'Erro ao emitir autorização.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleCreateVisitor(e: FormEvent) {
+    e.preventDefault();
+    setSubmitting(true);
+    try {
+      await createVisitorFs(user, state.visitors, visForm);
+      setVisForm({
+        nome: '',
+        documento: '',
+        empresa: '',
+        motivo: '',
+        responsavel: '',
+        placa: '',
+        dataPrevista: 'Hoje',
+      });
+      notify('ok', 'Terceiro pré-cadastrado e liberado para entrada na portaria.');
+    } catch (err) {
+      handleActionError(err, 'Erro ao pré-cadastrar terceiro.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleCreateOperatorOrInvite(e: FormEvent) {
+    e.preventDefault();
+    setSubmitting(true);
+    try {
+      if (opAuthMethod === 'credentials') {
+        await createOperatorWithCredentialsFs(user, state.operators, opForm);
+        setOpForm({ nome: '', email: '', cpf: '', senha: '', role: 'porteiro' });
+        notify(
+          'ok',
+          'Operador cadastrado com sucesso! Já pode entrar no Modo Guarita com CPF/E-mail e senha.'
+        );
+      } else {
+        await createOperatorInviteFs(user, state.invites, opForm);
+        setOpForm({ nome: '', email: '', cpf: '', senha: '', role: 'porteiro' });
+        notify('ok', 'E-mail Google autorizado! O operador já pode entrar no sistema.');
+      }
+    } catch (err) {
+      handleActionError(err, 'Erro ao cadastrar operador.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleDeleteInvite(invite: OperatorInvite) {
+    setSubmitting(true);
+    try {
+      await deleteOperatorInviteFs(user, invite);
+      notify('ok', `Convite de ${invite.email} removido.`);
+    } catch (err) {
+      handleActionError(err, 'Erro ao remover convite.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleToggleOperator(op: OperatorRecord) {
+    setSubmitting(true);
+    try {
+      await toggleOperatorActiveFs(user, op, state.activeGuard);
+      notify('ok', 'Status do operador atualizado.');
+    } catch (err) {
+      handleActionError(err, 'Erro ao atualizar operador.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  function openVisitorPass(v: Visitor) {
+    setBadgeModal({
+      title: v.nome,
+      subtitle: `${v.empresa} · Passe de Terceiro`,
+      code: v.qrCode,
+      details: [
+        `Documento: ${v.documento}`,
+        `Responsável interno: ${v.responsavel}`,
+        v.placa ? `Placa: ${v.placa}` : 'Sem veículo informado',
+      ],
+    });
+  }
+
+  const navItems: Array<{ id: AdminTab; label: string; icon: typeof Activity }> = [
+    { id: 'monitor', label: 'Monitoramento ao Vivo', icon: Activity },
+    { id: 'funcionarios', label: 'Funcionários & QR Code', icon: IdCard },
+    { id: 'maquinas', label: 'Frota & Patrimônio', icon: Truck },
+    { id: 'pecas', label: 'Liberação de Peças / NF', icon: Wrench },
+    { id: 'visitantes', label: 'Pré-Cadastro Terceiros', icon: UserPlus },
+    { id: 'operadores', label: 'Logins (Porteiros/RH)', icon: KeyRound },
+  ];
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
+      {/* Top Bar Contract: 3 zones */}
+      <header className="no-print bg-slate-900 text-white border-b border-slate-800 sticky top-0 z-30">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
+          <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
+            <Shield className="w-5 h-5 text-blue-400 shrink-0" />
+            <span className="font-display font-bold text-base tracking-tight text-white whitespace-nowrap">
+              Portaria Industrial
+            </span>
+          </div>
+
+          <div className="hidden md:flex items-center gap-4 text-sm text-slate-300 truncate">
+            <span className="truncate">RH & Administração · {user.nome}</span>
+          </div>
+
+          <button
+            type="button"
+            onClick={onLogout}
+            className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-white text-xs font-medium rounded-lg border border-slate-700 transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>Sair</span>
+          </button>
+        </div>
+      </header>
+
+      <div className="no-print flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6 flex flex-col lg:flex-row gap-6">
+        {/* Desktop Sidebar Navigation */}
+        <aside className="lg:w-64 shrink-0">
+          <nav
+            aria-label="Seções administrativas"
+            className="bg-white border border-slate-200 rounded-xl p-2 flex lg:flex-col gap-1 overflow-x-auto"
+          >
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer text-left ${
+                    isActive
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Guardhouse Live Status Box */}
+          <div className="mt-4 bg-white border border-slate-200 rounded-xl p-4 space-y-2">
+            <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
+              <UserCheck className="w-4 h-4 text-slate-400 shrink-0" />
+              <span>Status da guarita</span>
+            </div>
+            {state.activeGuard ? (
+              <div>
+                <p className="text-sm font-semibold text-slate-900">
+                  {state.activeGuard.nome}
+                </p>
+                <p className="text-xs text-emerald-700 mt-0.5 tabular-nums">
+                  Em turno ativo desde {formatTime(state.activeGuard.turnoInicio)}
+                </p>
+              </div>
+            ) : (
+              <div>
+                <p className="text-sm font-medium text-slate-700">
+                  Guarita sem turno ativo
+                </p>
+                <p className="text-xs text-amber-700 mt-0.5">
+                  Nenhum porteiro conectado no momento
+                </p>
+              </div>
+            )}
+            <p className="text-xs text-slate-400 pt-2 border-t border-slate-100 tabular-nums">
+              Atualizado às {formatTime(state.serverTime)}
+            </p>
+            <div className="pt-1">
+              <PWAInstallButton variant="subtle" />
+            </div>
+          </div>
+        </aside>
+
+        {/* Main Workspace */}
+        <main className="flex-1 min-w-0 space-y-6">
+          {feedback && (
+            <div
+              role="status"
+              className={`px-4 py-3 rounded-xl border text-sm flex items-center justify-between gap-3 ${
+                feedback.type === 'ok'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : 'bg-red-50 border-red-200 text-red-800'
+              }`}
+            >
+              <span>{feedback.text}</span>
+              <button
+                type="button"
+                onClick={() => setFeedback(null)}
+                className="text-current opacity-70 hover:opacity-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {/* 4-column KPI Strip */}
+          <section aria-label="Indicadores operacionais" className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Funcionários no pátio</span>
+                <Users className="w-4 h-4 text-blue-600" />
+              </div>
+              <p className="text-2xl font-bold text-slate-900 mt-2 tabular-nums">
+                {stats.funcDentro}
+              </p>
+              <p className="text-xs text-slate-500 mt-1 tabular-nums">
+                De {stats.funcTotal} colaboradores cadastrados
+              </p>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Frota e máquinas em obra</span>
+                <Truck className="w-4 h-4 text-amber-600" />
+              </div>
+              <p className="text-2xl font-bold text-slate-900 mt-2 tabular-nums">
+                {stats.maqFora}
+              </p>
+              <p className="text-xs text-slate-500 mt-1 tabular-nums">
+                {stats.maqPatio} equipamentos disponíveis no pátio
+              </p>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Terceiros no pátio</span>
+                <HardHat className="w-4 h-4 text-slate-700" />
+              </div>
+              <p className="text-2xl font-bold text-slate-900 mt-2 tabular-nums">
+                {stats.visDentro}
+              </p>
+              <p className="text-xs text-slate-500 mt-1 tabular-nums">
+                {stats.visAguardando} aguardando liberação de entrada
+              </p>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Peças e cargas liberadas</span>
+                <PackageCheck className="w-4 h-4 text-emerald-600" />
+              </div>
+              <p className="text-2xl font-bold text-slate-900 mt-2 tabular-nums">
+                {stats.pecasLiberadas}
+              </p>
+              <p className="text-xs text-slate-500 mt-1 tabular-nums">
+                {stats.pecasPendentes} aguardando conferência na guarita
+              </p>
+            </div>
+          </section>
+
+          {/* TAB 1: MONITORAMENTO AO VIVO */}
+          {activeTab === 'monitor' && (
+            <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+              <div className="p-4 sm:p-5 border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-base font-semibold text-slate-900">
+                    Monitoramento ao vivo e trilha de auditoria
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Registros imutáveis gravados automaticamente por cada operação da guarita e do RH
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
+                  {!state.seeded && state.employees.length === 0 && (
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={handleSeedDemoData}
+                      className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-medium rounded-lg flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Database className="w-4 h-4" />
+                      <span>Carregar Dados Iniciais de Demonstração</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={exportLogsCsv}
+                    className="px-3.5 py-2 border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-medium rounded-lg flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>Exportar CSV</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-4 border-b border-slate-200 flex flex-col lg:flex-row gap-3 justify-between items-stretch lg:items-center bg-slate-50/70">
+                <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg overflow-x-auto">
+                  {(
+                    [
+                      ['todos', 'Todos'],
+                      ['funcionario', 'Funcionários'],
+                      ['frota', 'Frota'],
+                      ['peca', 'Peças / NF'],
+                      ['terceiro', 'Terceiros'],
+                      ['guarita', 'Guarita'],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setLogCategory(key)}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        logCategory === key
+                          ? 'bg-white text-slate-900 shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="relative w-full lg:w-72">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="search"
+                    value={logSearch}
+                    onChange={(e) => setLogSearch(e.target.value)}
+                    placeholder="Buscar por nome, placa, NF..."
+                    className="w-full pl-9 pr-3 py-1.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-xs font-medium text-slate-500 bg-slate-50">
+                      <th className="py-2.5 px-4 whitespace-nowrap">Data / Hora</th>
+                      <th className="py-2.5 px-4 whitespace-nowrap">Categoria</th>
+                      <th className="py-2.5 px-4 whitespace-nowrap">Evento e Alvo</th>
+                      <th className="py-2.5 px-4">Detalhes</th>
+                      <th className="py-2.5 px-4 whitespace-nowrap">Operador</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 text-sm">
+                    {filteredLogs.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-10 px-4 text-center text-slate-500">
+                          Nenhum registro encontrado para os filtros aplicados.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredLogs.map((log) => (
+                        <tr key={log.id} className="hover:bg-slate-50/80 transition-colors">
+                          <td className="py-2.5 px-4 font-mono text-xs text-slate-600 whitespace-nowrap tabular-nums">
+                            {formatDateTime(log.timestamp)}
+                          </td>
+                          <td className="py-2.5 px-4 text-xs font-medium text-slate-700 whitespace-nowrap">
+                            {CATEGORY_LABELS[log.categoria]}
+                          </td>
+                          <td className="py-2.5 px-4">
+                            <div className="font-medium text-slate-900">{log.acao}</div>
+                            <div className="text-xs text-slate-500">{log.alvo}</div>
+                          </td>
+                          <td className="py-2.5 px-4 text-xs text-slate-600 max-w-md">
+                            {log.detalhes}
+                          </td>
+                          <td className="py-2.5 px-4 text-xs text-slate-700 whitespace-nowrap">
+                            <span>{log.operadorNome}</span>
+                            <span className="text-slate-400 mx-1">·</span>
+                            <span className="text-slate-500">
+                              {log.operadorRole === 'admin' ? 'RH/Admin' : 'Porteiro'}
+                            </span>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+
+          {/* TAB 2: FUNCIONÁRIOS & QR CODE */}
+          {activeTab === 'funcionarios' && (
+            <div className="space-y-6">
+              <section className="bg-white border border-slate-200 rounded-xl p-5">
+                <h2 className="text-base font-semibold text-slate-900 mb-1">
+                  Cadastrar funcionário e gerar crachá QR Code
+                </h2>
+                <p className="text-xs text-slate-500 mb-4">
+                  O código QR exclusivo permite registro rápido na guarita. Para cargos de Vigia/Porteiro ou Administração, a opção de cadastrar E-mail e Senha de acesso aparece ao selecionar o cargo.
+                </p>
+
+                <form onSubmit={handleCreateEmployee} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  <input
+                    type="text"
+                    required
+                    placeholder="Nome completo"
+                    value={empForm.nome}
+                    onChange={(e) => setEmpForm({ ...empForm, nome: e.target.value })}
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  <input
+                    type="text"
+                    required
+                    maxLength={11}
+                    inputMode="numeric"
+                    placeholder="CPF (11 números)"
+                    value={empForm.cpf}
+                    onChange={(e) =>
+                      setEmpForm({ ...empForm, cpf: e.target.value.replace(/\D/g, '').slice(0, 11) })
+                    }
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Matrícula (opcional)"
+                    value={empForm.matricula}
+                    onChange={(e) => setEmpForm({ ...empForm, matricula: e.target.value })}
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  <div className="space-y-2">
+                    <select
+                      required={!customCargoMode}
+                      value={customCargoMode ? '__OUTRO__' : empForm.cargo}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val === '__OUTRO__') {
+                          setCustomCargoMode(true);
+                          setEmpForm({ ...empForm, cargo: '' });
+                        } else {
+                          setCustomCargoMode(false);
+                          const matchedGroup = Object.entries(LISTA_PROFISSOES).find(([, items]) =>
+                            items.includes(val)
+                          )?.[0];
+                          const isPrevGroup = Object.keys(LISTA_PROFISSOES).includes(empForm.setor);
+                          setEmpForm({
+                            ...empForm,
+                            cargo: val,
+                            setor:
+                              !empForm.setor || isPrevGroup
+                                ? matchedGroup || empForm.setor
+                                : empForm.setor,
+                          });
+                          const inferredRole = getSystemRoleForCargo(val);
+                          if (inferredRole) {
+                            setEmpAccessForm((prev) => ({ ...prev, role: inferredRole }));
+                          }
+                        }
+                      }}
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    >
+                      <option value="">
+                        Selecione a Profissão / Cargo...
+                      </option>
+                      {Object.entries(LISTA_PROFISSOES).map(([grupo, profissoes]) => (
+                        <optgroup key={grupo} label={grupo}>
+                          {profissoes.map((prof) => (
+                            <option key={prof} value={prof}>
+                              {prof}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
+                      <option value="__OUTRO__">Outro cargo (digitar manualmente)</option>
+                    </select>
+                    {customCargoMode && (
+                      <input
+                        type="text"
+                        required
+                        placeholder="Digite o cargo / função"
+                        value={empForm.cargo}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setEmpForm({ ...empForm, cargo: val });
+                          const inferredRole = getSystemRoleForCargo(val);
+                          if (inferredRole) {
+                            setEmpAccessForm((prev) => ({ ...prev, role: inferredRole }));
+                          }
+                        }}
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      />
+                    )}
+                  </div>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Setor / Obra"
+                    value={empForm.setor}
+                    onChange={(e) => setEmpForm({ ...empForm, setor: e.target.value })}
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      placeholder="Turno"
+                      value={empForm.turno}
+                      onChange={(e) => setEmpForm({ ...empForm, turno: e.target.value })}
+                      className="flex-1 min-w-0 px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-lg flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>Cadastrar</span>
+                    </button>
+                  </div>
+
+                  {getSystemRoleForCargo(empForm.cargo) !== null && (
+                    <div className="sm:col-span-2 lg:col-span-3 rounded-xl border border-blue-200 bg-blue-50/70 p-4 space-y-3">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={empAccessForm.enabled}
+                            onChange={(e) =>
+                              setEmpAccessForm({ ...empAccessForm, enabled: e.target.checked })
+                            }
+                            className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                          />
+                          <span className="text-sm font-semibold text-slate-900 inline-flex items-center gap-1.5">
+                            <KeyRound className="w-4 h-4 text-blue-600" />
+                            <span>Cadastrar acesso ao sistema (E-mail / CPF + Senha)</span>
+                          </span>
+                        </label>
+                        <span className="text-xs text-blue-800 font-medium">
+                          Exclusivo para Vigia/Porteiro e Pessoal Administrativo
+                        </span>
+                      </div>
+
+                      {empAccessForm.enabled && (
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                          <select
+                            value={empAccessForm.role}
+                            onChange={(e) =>
+                              setEmpAccessForm({
+                                ...empAccessForm,
+                                role: e.target.value === 'admin' ? 'admin' : 'porteiro',
+                              })
+                            }
+                            className="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          >
+                            <option value="porteiro">Modo Guarita (Porteiro / Vigia)</option>
+                            <option value="admin">RH / Administração (Painel Admin)</option>
+                          </select>
+                          <input
+                            type="email"
+                            placeholder="E-mail de acesso (opcional — pode logar com CPF)"
+                            value={empAccessForm.email}
+                            onChange={(e) =>
+                              setEmpAccessForm({ ...empAccessForm, email: e.target.value })
+                            }
+                            className="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          />
+                          <input
+                            type="password"
+                            required
+                            minLength={6}
+                            placeholder="Senha de acesso (mín. 6 caracteres)"
+                            value={empAccessForm.senha}
+                            onChange={(e) =>
+                              setEmpAccessForm({ ...empAccessForm, senha: e.target.value })
+                            }
+                            className="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </form>
+              </section>
+
+              <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                <div className="p-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    Quadro de colaboradores ({filteredEmployees.length})
+                  </h3>
+                  <div className="relative w-full sm:w-64">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="search"
+                      value={empSearch}
+                      onChange={(e) => setEmpSearch(e.target.value)}
+                      placeholder="Filtrar colaborador ou código..."
+                      className="w-full pl-9 pr-3 py-1.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-xs font-medium text-slate-500 bg-slate-50">
+                        <th className="py-2.5 px-4">Código QR</th>
+                        <th className="py-2.5 px-4">Colaborador</th>
+                        <th className="py-2.5 px-4">Cargo / Setor</th>
+                        <th className="py-2.5 px-4">Situação atual</th>
+                        <th className="py-2.5 px-4 text-right">Ações</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 text-sm">
+                      {filteredEmployees.map((emp) => {
+                        const matchedOp = state.operators.find(
+                          (op) => op.cpf && op.cpf === emp.cpf
+                        );
+                        return (
+                        <tr key={emp.id} className="hover:bg-slate-50/80">
+                          <td className="py-2.5 px-4 font-mono text-xs font-medium text-slate-800 whitespace-nowrap">
+                            {emp.qrCode}
+                          </td>
+                          <td className="py-2.5 px-4">
+                            <div className="font-medium text-slate-900">{emp.nome}</div>
+                            <div className="text-xs text-slate-500 font-mono tabular-nums">
+                              CPF {formatCpf(emp.cpf)} · {emp.matricula}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-4 text-xs text-slate-600">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span>{emp.cargo}</span>
+                              {matchedOp && (
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[11px] font-semibold ${
+                                    matchedOp.role === 'admin'
+                                      ? 'bg-slate-200 text-slate-800'
+                                      : 'bg-blue-100 text-blue-800'
+                                  }`}
+                                >
+                                  {matchedOp.role === 'admin' ? 'Acesso RH' : 'Acesso Guarita'}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-slate-400">
+                              {emp.setor} · {emp.turno}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-4 whitespace-nowrap text-xs">
+                            <span
+                              className={
+                                emp.status === 'dentro'
+                                  ? 'font-semibold text-emerald-700'
+                                  : 'font-medium text-slate-500'
+                              }
+                            >
+                              {emp.status === 'dentro' ? 'No pátio' : 'Fora da unidade'}
+                            </span>
+                            {emp.ultimoRegistroEm && (
+                              <span className="text-slate-400 ml-1.5 tabular-nums">
+                                · {formatTime(emp.ultimoRegistroEm)}
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setBadgeModal({
+                                    title: emp.nome,
+                                    subtitle: `${emp.cargo} · ${emp.setor}`,
+                                    code: emp.qrCode,
+                                    details: [
+                                      `Matrícula: ${emp.matricula}`,
+                                      `CPF: ${formatCpf(emp.cpf)}`,
+                                      `Turno: ${emp.turno}`,
+                                    ],
+                                  })
+                                }
+                                className="px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50 border border-slate-200 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <QrCode className="w-3.5 h-3.5" />
+                                <span>Crachá QR</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openEditEmployee(emp)}
+                                title="Editar funcionário"
+                                className="px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 border border-slate-200 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                                <span>Editar</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeletingEmployee(emp)}
+                                title="Excluir funcionário"
+                                className="px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 border border-slate-200 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Excluir</span>
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </div>
+          )}
+
+          {/* TAB 3: FROTA & PATRIMÔNIO */}
+          {activeTab === 'maquinas' && (
+            <div className="space-y-6">
+              <section className="bg-white border border-slate-200 rounded-xl p-5">
+                <h2 className="text-base font-semibold text-slate-900 mb-1">
+                  Cadastrar veículo ou máquina patrimonial
+                </h2>
+                <p className="text-xs text-slate-500 mb-4">
+                  Controle de saída para obras externas, motorista responsável e leitura de horímetro/odômetro
+                </p>
+
+                <form onSubmit={handleCreateMachine} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  <input
+                    type="text"
+                    required
+                    placeholder="Nº Patrimônio (Ex: PAT-009)"
+                    value={maqForm.codigo}
+                    onChange={(e) => setMaqForm({ ...maqForm, codigo: e.target.value.toUpperCase() })}
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono uppercase focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  <select
+                    required
+                    value={maqForm.marca}
+                    onChange={(e) => setMaqForm({ ...maqForm, marca: e.target.value })}
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  >
+                    <option value="">Selecione a Marca...</option>
+                    {Object.entries(MARCAS_FROTA).map(([grupo, itens]) => (
+                      <optgroup key={grupo} label={grupo}>
+                        {itens.map((marca) => (
+                          <option key={marca} value={marca}>
+                            {marca}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Modelo (Ex: 416F / FH 540)"
+                    value={maqForm.modelo}
+                    onChange={(e) => setMaqForm({ ...maqForm, modelo: e.target.value })}
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Placa (Opcional)"
+                    value={maqForm.placa}
+                    onChange={(e) => setMaqForm({ ...maqForm, placa: e.target.value.toUpperCase() })}
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono uppercase focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  <input
+                    type="text"
+                    required
+                    placeholder="Horímetro / KM"
+                    value={maqForm.horimetro}
+                    onChange={(e) => setMaqForm({ ...maqForm, horimetro: e.target.value })}
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      placeholder="Obra / Destino padrão"
+                      value={maqForm.obraPadrao}
+                      onChange={(e) => setMaqForm({ ...maqForm, obraPadrao: e.target.value })}
+                      className="flex-1 min-w-0 px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>Cadastrar</span>
+                    </button>
+                  </div>
+                </form>
+              </section>
+
+              <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                <div className="p-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    Frota cadastrada ({filteredMachines.length})
+                  </h3>
+                  <div className="relative w-full sm:w-64">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="search"
+                      value={maqSearch}
+                      onChange={(e) => setMaqSearch(e.target.value)}
+                      placeholder="Filtrar patrimônio, placa..."
+                      className="w-full pl-9 pr-3 py-1.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-xs font-medium text-slate-500 bg-slate-50">
+                        <th className="py-2.5 px-4">Patrimônio / QR</th>
+                        <th className="py-2.5 px-4">Equipamento</th>
+                        <th className="py-2.5 px-4">Localização / Obra</th>
+                        <th className="py-2.5 px-4">Leitura</th>
+                        <th className="py-2.5 px-4 text-right">Ações</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 text-sm">
+                      {filteredMachines.map((maq) => (
+                        <tr key={maq.id} className="hover:bg-slate-50/80">
+                          <td className="py-2.5 px-4 whitespace-nowrap">
+                            <div className="font-mono text-xs font-semibold text-slate-900">
+                              {maq.codigo}
+                            </div>
+                            <div className="font-mono text-xs text-slate-400">{maq.qrCode}</div>
+                          </td>
+                          <td className="py-2.5 px-4">
+                            <div className="font-medium text-slate-900">{maq.nome}</div>
+                            <div className="text-xs text-slate-500">
+                              <span className="font-mono">{maq.placa}</span>
+                              {maq.marca ? ` · ${maq.marca}` : ''} · {maq.categoria}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-4 text-xs">
+                            <div
+                              className={
+                                maq.status === 'obra'
+                                  ? 'font-semibold text-amber-700'
+                                  : 'font-semibold text-emerald-700'
+                              }
+                            >
+                              {maq.status === 'obra' ? 'Em obra externa' : 'No pátio'}
+                            </div>
+                            <div className="text-slate-500 mt-0.5">
+                              {maq.status === 'obra'
+                                ? `${maq.destinoAtual || maq.obraPadrao} · Condutor: ${maq.motoristaAtual || '—'}`
+                                : maq.obraPadrao}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-4 font-mono text-xs text-slate-700 whitespace-nowrap tabular-nums">
+                            {maq.horimetro}
+                          </td>
+                          <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setBadgeModal({
+                                    title: maq.nome,
+                                    subtitle: `${maq.codigo}${maq.marca ? ` · ${maq.marca}` : ''} · ${maq.categoria}`,
+                                    code: maq.qrCode,
+                                    details: [
+                                      `Placa / Série: ${maq.placa}`,
+                                      `Destino padrão: ${maq.obraPadrao}`,
+                                      `Leitura: ${maq.horimetro}`,
+                                    ],
+                                  })
+                                }
+                                className="px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50 border border-slate-200 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <QrCode className="w-3.5 h-3.5" />
+                                <span>Tag QR</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteMachine(maq)}
+                                title="Baixar patrimônio"
+                                className="p-1.5 text-slate-400 hover:text-red-600 rounded-lg cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </div>
+          )}
+
+          {/* TAB 4: LIBERAÇÃO DE PEÇAS / NF */}
+          {activeTab === 'pecas' && (
+            <div className="space-y-6">
+              <section className="bg-white border border-slate-200 rounded-xl p-5">
+                <h2 className="text-base font-semibold text-slate-900 mb-1">
+                  Emitir autorização de saída de peças / Nota Fiscal
+                </h2>
+                <p className="text-xs text-slate-500 mb-4">
+                  A carga só poderá deixar a empresa após conferência física e confirmação do porteiro
+                </p>
+
+                <form onSubmit={handleCreatePart} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  <input
+                    type="text"
+                    required
+                    placeholder="Número NF / Romaneio (ex: NF-004.901)"
+                    value={partForm.nf}
+                    onChange={(e) => setPartForm({ ...partForm, nf: e.target.value })}
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  <input
+                    type="text"
+                    required
+                    placeholder="Descrição das peças / materiais"
+                    value={partForm.descricao}
+                    onChange={(e) => setPartForm({ ...partForm, descricao: e.target.value })}
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  <input
+                    type="text"
+                    required
+                    placeholder="Quantidade / Volumes"
+                    value={partForm.quantidade}
+                    onChange={(e) => setPartForm({ ...partForm, quantidade: e.target.value })}
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  <input
+                    type="text"
+                    required
+                    placeholder="Destino / Obra / Transportadora"
+                    value={partForm.destino}
+                    onChange={(e) => setPartForm({ ...partForm, destino: e.target.value })}
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Observações para a guarita"
+                    value={partForm.observacao}
+                    onChange={(e) => setPartForm({ ...partForm, observacao: e.target.value })}
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-lg flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Autorizar Saída</span>
+                  </button>
+                </form>
+              </section>
+
+              <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                <div className="p-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    Guias de liberação ({filteredParts.length})
+                  </h3>
+                  <div className="relative w-full sm:w-64">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="search"
+                      value={partSearch}
+                      onChange={(e) => setPartSearch(e.target.value)}
+                      placeholder="Buscar por NF, peça ou destino..."
+                      className="w-full pl-9 pr-3 py-1.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-xs font-medium text-slate-500 bg-slate-50">
+                        <th className="py-2.5 px-4">NF / Código</th>
+                        <th className="py-2.5 px-4">Material e Quantidade</th>
+                        <th className="py-2.5 px-4">Destino / Autorização</th>
+                        <th className="py-2.5 px-4">Conferência na Portaria</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 text-sm">
+                      {filteredParts.map((p) => (
+                        <tr key={p.id} className="hover:bg-slate-50/80">
+                          <td className="py-2.5 px-4 whitespace-nowrap">
+                            <div className="font-mono text-xs font-semibold text-slate-900">
+                              {p.nf}
+                            </div>
+                            <div className="font-mono text-xs text-slate-400">{p.qrCode}</div>
+                          </td>
+                          <td className="py-2.5 px-4">
+                            <div className="font-medium text-slate-900">{p.descricao}</div>
+                            <div className="text-xs text-slate-500">
+                              {p.quantidade}
+                              {p.observacao ? ` · ${p.observacao}` : ''}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-4 text-xs text-slate-600">
+                            <div className="font-medium text-slate-800">{p.destino}</div>
+                            <div className="text-slate-400">Por {p.autorizadoPor}</div>
+                          </td>
+                          <td className="py-2.5 px-4 text-xs">
+                            {p.status === 'liberado' ? (
+                              <div>
+                                <span className="font-semibold text-emerald-700">
+                                  Liberado na portaria
+                                </span>
+                                <div className="text-slate-500 tabular-nums mt-0.5">
+                                  {formatDateTime(p.liberadoEm)} · Conf.: {p.conferidoPor}
+                                  {p.placaTransporte ? ` · Placa ${p.placaTransporte}` : ''}
+                                </div>
+                              </div>
+                            ) : (
+                              <span className="font-semibold text-amber-700">
+                                Aguardando conferência na guarita
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </div>
+          )}
+
+          {/* TAB 5: PRÉ-CADASTRO TERCEIROS */}
+          {activeTab === 'visitantes' && (
+            <div className="space-y-6">
+              <section className="bg-white border border-slate-200 rounded-xl p-5">
+                <h2 className="text-base font-semibold text-slate-900 mb-1">
+                  Pré-cadastrar visitante ou prestador de serviço
+                </h2>
+                <p className="text-xs text-slate-500 mb-4">
+                  Gera passe QR imediato e disponibiliza a autorização diretamente na tela do porteiro
+                </p>
+
+                <form onSubmit={handleCreateVisitor} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  <input
+                    type="text"
+                    required
+                    placeholder="Nome completo do terceiro"
+                    value={visForm.nome}
+                    onChange={(e) => setVisForm({ ...visForm, nome: e.target.value })}
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  <input
+                    type="text"
+                    required
+                    placeholder="CPF ou RG"
+                    value={visForm.documento}
+                    onChange={(e) => setVisForm({ ...visForm, documento: e.target.value })}
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  <input
+                    type="text"
+                    required
+                    placeholder="Empresa terceirizada"
+                    value={visForm.empresa}
+                    onChange={(e) => setVisForm({ ...visForm, empresa: e.target.value })}
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  <input
+                    type="text"
+                    required
+                    placeholder="Motivo / Setor a visitar"
+                    value={visForm.motivo}
+                    onChange={(e) => setVisForm({ ...visForm, motivo: e.target.value })}
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Responsável interno"
+                    value={visForm.responsavel}
+                    onChange={(e) => setVisForm({ ...visForm, responsavel: e.target.value })}
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      placeholder="Placa (opcional)"
+                      value={visForm.placa}
+                      onChange={(e) => setVisForm({ ...visForm, placa: e.target.value })}
+                      className="flex-1 min-w-0 px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-lg flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>Agendar</span>
+                    </button>
+                  </div>
+                </form>
+              </section>
+
+              <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                <div className="p-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    Visitantes e terceiros ({filteredVisitors.length})
+                  </h3>
+                  <div className="relative w-full sm:w-64">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="search"
+                      value={visSearch}
+                      onChange={(e) => setVisSearch(e.target.value)}
+                      placeholder="Filtrar nome, empresa ou passe..."
+                      className="w-full pl-9 pr-3 py-1.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-xs font-medium text-slate-500 bg-slate-50">
+                        <th className="py-2.5 px-4">Passe QR</th>
+                        <th className="py-2.5 px-4">Terceiro / Empresa</th>
+                        <th className="py-2.5 px-4">Serviço / Responsável</th>
+                        <th className="py-2.5 px-4">Situação</th>
+                        <th className="py-2.5 px-4 text-right">Passe</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 text-sm">
+                      {filteredVisitors.map((v) => (
+                        <tr key={v.id} className="hover:bg-slate-50/80">
+                          <td className="py-2.5 px-4 font-mono text-xs font-medium text-slate-800 whitespace-nowrap">
+                            {v.qrCode}
+                          </td>
+                          <td className="py-2.5 px-4">
+                            <div className="font-medium text-slate-900">{v.nome}</div>
+                            <div className="text-xs text-slate-500">
+                              {v.empresa} · Doc. <span className="font-mono">{v.documento}</span>
+                              {v.placa ? ` · Veículo ${v.placa}` : ''}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-4 text-xs text-slate-600">
+                            <div>{v.motivo}</div>
+                            <div className="text-slate-400">
+                              Resp.: {v.responsavel} · {v.dataPrevista}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-4 text-xs whitespace-nowrap">
+                            {v.status === 'aguardando' && (
+                              <span className="font-semibold text-amber-700">Aguardando entrada</span>
+                            )}
+                            {v.status === 'dentro' && (
+                              <span className="font-semibold text-emerald-700 tabular-nums">
+                                No pátio (desde {formatTime(v.entradaEm)})
+                              </span>
+                            )}
+                            {v.status === 'saiu' && (
+                              <span className="text-slate-500 tabular-nums">
+                                Saída às {formatTime(v.saidaEm)}
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => openVisitorPass(v)}
+                              className="px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50 border border-slate-200 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <QrCode className="w-3.5 h-3.5" />
+                              <span>Ver QR</span>
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </div>
+          )}
+
+          {/* TAB 6: LOGINS (PORTEIROS / RH) */}
+          {activeTab === 'operadores' && (
+            <div className="space-y-6">
+              <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-semibold text-slate-900 mb-1">
+                      Cadastrar operador do sistema (Porteiro ou RH)
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Cadastre porteiros e vigias com CPF, e-mail e senha para acesso exclusivo ao Modo Guarita, ou autorize uma Conta Google.
+                    </p>
+                  </div>
+
+                  <div className="inline-flex p-1 bg-slate-100 border border-slate-200 rounded-lg shrink-0 self-start">
+                    <button
+                      type="button"
+                      onClick={() => setOpAuthMethod('credentials')}
+                      className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                        opAuthMethod === 'credentials'
+                          ? 'bg-blue-600 text-white shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      E-mail / CPF + Senha
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setOpAuthMethod('google')}
+                      className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                        opAuthMethod === 'google'
+                          ? 'bg-slate-900 text-white shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Conta Google
+                    </button>
+                  </div>
+                </div>
+
+                <form
+                  onSubmit={handleCreateOperatorOrInvite}
+                  className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"
+                >
+                  <input
+                    type="text"
+                    required
+                    placeholder="Nome completo do operador"
+                    value={opForm.nome}
+                    onChange={(e) => setOpForm({ ...opForm, nome: e.target.value })}
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  <input
+                    type="text"
+                    maxLength={11}
+                    inputMode="numeric"
+                    placeholder={
+                      opAuthMethod === 'credentials'
+                        ? 'CPF (11 números — opcional se informar e-mail)'
+                        : 'CPF (opcional, 11 números)'
+                    }
+                    value={opForm.cpf}
+                    onChange={(e) =>
+                      setOpForm({ ...opForm, cpf: e.target.value.replace(/\D/g, '').slice(0, 11) })
+                    }
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  <input
+                    type="email"
+                    required={opAuthMethod === 'google'}
+                    placeholder={
+                      opAuthMethod === 'credentials'
+                        ? 'E-mail (opcional se informar CPF)'
+                        : 'E-mail Google (obrigatório)'
+                    }
+                    value={opForm.email}
+                    onChange={(e) => setOpForm({ ...opForm, email: e.target.value })}
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+
+                  {opAuthMethod === 'credentials' && (
+                    <input
+                      type="password"
+                      required
+                      minLength={6}
+                      placeholder="Senha de acesso (mín. 6 caracteres)"
+                      value={opForm.senha}
+                      onChange={(e) => setOpForm({ ...opForm, senha: e.target.value })}
+                      className="px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  )}
+
+                  <select
+                    value={opForm.role}
+                    onChange={(e) =>
+                      setOpForm({
+                        ...opForm,
+                        role: e.target.value === 'admin' ? 'admin' : 'porteiro',
+                      })
+                    }
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  >
+                    <option value="porteiro">Porteiro / Vigia (Modo Guarita)</option>
+                    <option value="admin">RH / Administração</option>
+                  </select>
+
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold rounded-lg whitespace-nowrap cursor-pointer"
+                  >
+                    {opAuthMethod === 'credentials'
+                      ? 'Cadastrar Operador'
+                      : 'Autorizar Conta Google'}
+                  </button>
+                </form>
+              </section>
+
+              <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                <div className="p-4 border-b border-slate-200">
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    Operadores cadastrados ({state.operators.length})
+                  </h3>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-xs font-medium text-slate-500 bg-slate-50">
+                        <th className="py-2.5 px-4">Nome</th>
+                        <th className="py-2.5 px-4">CPF / E-mail de Acesso</th>
+                        <th className="py-2.5 px-4">Perfil</th>
+                        <th className="py-2.5 px-4">Status</th>
+                        <th className="py-2.5 px-4 text-right">Controle</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 text-sm">
+                      {state.operators.map((op) => {
+                        const isSyntheticEmail = op.email.endsWith('@guarita.sentinela.app');
+                        return (
+                          <tr key={op.id} className="hover:bg-slate-50/80">
+                            <td className="py-2.5 px-4 font-medium text-slate-900">{op.nome}</td>
+                            <td className="py-2.5 px-4 text-xs text-slate-600">
+                              {op.cpf && (
+                                <div className="font-mono font-semibold text-slate-800 tabular-nums">
+                                  CPF {formatCpf(op.cpf)}
+                                </div>
+                              )}
+                              {!isSyntheticEmail && (
+                                <div className="font-mono text-slate-500">{op.email}</div>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-4 text-xs text-slate-700">
+                              {op.role === 'admin' ? 'RH / Administração' : 'Porteiro / Vigia'}
+                            </td>
+                            <td className="py-2.5 px-4 text-xs">
+                              <span
+                                className={
+                                  op.ativo
+                                    ? 'font-semibold text-emerald-700'
+                                    : 'font-semibold text-red-700'
+                                }
+                              >
+                                {op.ativo ? 'Ativo' : 'Desativado'}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                              {op.id === user.id ? (
+                                <span className="text-xs text-slate-400">Sessão atual</span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={submitting}
+                                  onClick={() => handleToggleOperator(op)}
+                                  className="px-3 py-1.5 text-xs font-medium border border-slate-300 hover:bg-slate-50 rounded-lg text-slate-700 cursor-pointer"
+                                >
+                                  {op.ativo ? 'Desativar' : 'Reativar'}
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              {state.invites.length > 0 && (
+                <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                  <div className="p-4 border-b border-slate-200">
+                    <h3 className="text-sm font-semibold text-slate-900">
+                      Contas Google pré-autorizadas ({state.invites.length})
+                    </h3>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-slate-200 text-xs font-medium text-slate-500 bg-slate-50">
+                          <th className="py-2.5 px-4">Nome</th>
+                          <th className="py-2.5 px-4">E-mail Google</th>
+                          <th className="py-2.5 px-4">Perfil</th>
+                          <th className="py-2.5 px-4 text-right">Ações</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200 text-sm">
+                        {state.invites.map((inv) => (
+                          <tr key={inv.id} className="hover:bg-slate-50/80">
+                            <td className="py-2.5 px-4 font-medium text-slate-900">{inv.nome}</td>
+                            <td className="py-2.5 px-4 font-mono text-xs text-slate-600">
+                              {inv.email}
+                            </td>
+                            <td className="py-2.5 px-4 text-xs text-slate-700">
+                              {inv.role === 'admin' ? 'RH / Administração' : 'Porteiro / Vigia'}
+                            </td>
+                            <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                              <button
+                                type="button"
+                                disabled={submitting}
+                                onClick={() => handleDeleteInvite(inv)}
+                                title="Remover autorização"
+                                className="p-1.5 text-slate-400 hover:text-red-600 rounded-lg cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              )}
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* Printable QR Badge / Tag Modal */}
+      {badgeModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-sm p-6 space-y-4">
+            <div className="flex items-start justify-between gap-4 no-print">
+              <div>
+                <p className="text-xs font-medium text-slate-500">Credencial QR Code</p>
+                <h3 className="text-base font-bold text-slate-900">{badgeModal.title}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBadgeModal(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="border border-slate-200 rounded-xl p-5 flex flex-col items-center text-center bg-slate-50">
+              <p className="text-xs font-semibold text-blue-700 mb-1">
+                Portaria Industrial & Frota
+              </p>
+              <h4 className="text-base font-bold text-slate-900">{badgeModal.title}</h4>
+              <p className="text-xs text-slate-600 mb-4">{badgeModal.subtitle}</p>
+              <QrCodeImage value={badgeModal.code} size={180} />
+              <p className="font-mono text-sm font-bold text-slate-900 mt-3 tracking-wide">
+                {badgeModal.code}
+              </p>
+              <div className="mt-3 pt-3 border-t border-slate-200 w-full space-y-1 text-xs text-slate-600">
+                {badgeModal.details.map((line) => (
+                  <p key={line}>{line}</p>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex gap-2 no-print">
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="flex-1 py-2 px-4 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-lg flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Printer className="w-4 h-4" />
+                <span>Imprimir Crachá</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setBadgeModal(null)}
+                className="py-2 px-4 border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-medium rounded-lg cursor-pointer"
+              >
+                Fechar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Edit Employee Modal */}
+      {editingEmployee && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4 no-print"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg p-6 space-y-4">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-medium text-slate-500 font-mono">
+                  {editingEmployee.qrCode}
+                </p>
+                <h3 className="text-base font-bold text-slate-900">
+                  Editar funcionário
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingEmployee(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleUpdateEmployee} className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  Nome completo
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editEmpForm.nome}
+                  onChange={(e) => setEditEmpForm({ ...editEmpForm, nome: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    CPF (11 números)
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={11}
+                    inputMode="numeric"
+                    value={editEmpForm.cpf}
+                    onChange={(e) =>
+                      setEditEmpForm({
+                        ...editEmpForm,
+                        cpf: e.target.value.replace(/\D/g, '').slice(0, 11),
+                      })
+                    }
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    Matrícula
+                  </label>
+                  <input
+                    type="text"
+                    value={editEmpForm.matricula}
+                    onChange={(e) =>
+                      setEditEmpForm({ ...editEmpForm, matricula: e.target.value })
+                    }
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <label className="block text-xs font-medium text-slate-600">
+                  Profissão / Cargo
+                </label>
+                <select
+                  required={!editCustomCargoMode}
+                  value={editCustomCargoMode ? '__OUTRO__' : editEmpForm.cargo}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val === '__OUTRO__') {
+                      setEditCustomCargoMode(true);
+                      setEditEmpForm({ ...editEmpForm, cargo: '' });
+                    } else {
+                      setEditCustomCargoMode(false);
+                      const matchedGroup = Object.entries(LISTA_PROFISSOES).find(([, items]) =>
+                        items.includes(val)
+                      )?.[0];
+                      const isPrevGroup = Object.keys(LISTA_PROFISSOES).includes(editEmpForm.setor);
+                      setEditEmpForm({
+                        ...editEmpForm,
+                        cargo: val,
+                        setor:
+                          !editEmpForm.setor || isPrevGroup
+                            ? matchedGroup || editEmpForm.setor
+                            : editEmpForm.setor,
+                      });
+                      const inferredRole = getSystemRoleForCargo(val);
+                      if (inferredRole) {
+                        setEditEmpAccessForm((prev) => ({ ...prev, role: inferredRole }));
+                      }
+                    }
+                  }}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                >
+                  <option value="">Selecione a Profissão / Cargo...</option>
+                  {Object.entries(LISTA_PROFISSOES).map(([grupo, profissoes]) => (
+                    <optgroup key={grupo} label={grupo}>
+                      {profissoes.map((prof) => (
+                        <option key={prof} value={prof}>
+                          {prof}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                  <option value="__OUTRO__">Outro cargo (digitar manualmente)</option>
+                </select>
+                {editCustomCargoMode && (
+                  <input
+                    type="text"
+                    required
+                    placeholder="Digite o cargo / função"
+                    value={editEmpForm.cargo}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setEditEmpForm({ ...editEmpForm, cargo: val });
+                      const inferredRole = getSystemRoleForCargo(val);
+                      if (inferredRole) {
+                        setEditEmpAccessForm((prev) => ({ ...prev, role: inferredRole }));
+                      }
+                    }}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    Setor / Obra
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editEmpForm.setor}
+                    onChange={(e) => setEditEmpForm({ ...editEmpForm, setor: e.target.value })}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    Turno
+                  </label>
+                  <input
+                    type="text"
+                    value={editEmpForm.turno}
+                    onChange={(e) => setEditEmpForm({ ...editEmpForm, turno: e.target.value })}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+              </div>
+
+              {getSystemRoleForCargo(editEmpForm.cargo) !== null && (() => {
+                const existingOp = state.operators.find(
+                  (op) => op.cpf && op.cpf === editEmpForm.cpf
+                );
+                if (existingOp) {
+                  return (
+                    <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800 space-y-0.5">
+                      <p className="font-semibold">
+                        Acesso ao sistema ativo ({existingOp.role === 'admin' ? 'RH / Administração' : 'Modo Guarita'})
+                      </p>
+                      <p className="font-mono text-emerald-700">
+                        Login: {existingOp.email.endsWith('@guarita.sentinela.app') ? `CPF ${formatCpf(existingOp.cpf)}` : existingOp.email}
+                      </p>
+                    </div>
+                  );
+                }
+                return (
+                  <div className="rounded-lg border border-blue-200 bg-blue-50/70 p-3 space-y-2.5">
+                    <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={editEmpAccessForm.enabled}
+                        onChange={(e) =>
+                          setEditEmpAccessForm({
+                            ...editEmpAccessForm,
+                            enabled: e.target.checked,
+                          })
+                        }
+                        className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                      />
+                      <span className="text-xs font-semibold text-slate-900">
+                        Criar acesso ao sistema (E-mail / CPF + Senha)
+                      </span>
+                    </label>
+                    {editEmpAccessForm.enabled && (
+                      <div className="space-y-2">
+                        <select
+                          value={editEmpAccessForm.role}
+                          onChange={(e) =>
+                            setEditEmpAccessForm({
+                              ...editEmpAccessForm,
+                              role: e.target.value === 'admin' ? 'admin' : 'porteiro',
+                            })
+                          }
+                          className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        >
+                          <option value="porteiro">Modo Guarita (Porteiro / Vigia)</option>
+                          <option value="admin">RH / Administração (Painel Admin)</option>
+                        </select>
+                        <input
+                          type="email"
+                          placeholder="E-mail de acesso (opcional se usar CPF)"
+                          value={editEmpAccessForm.email}
+                          onChange={(e) =>
+                            setEditEmpAccessForm({ ...editEmpAccessForm, email: e.target.value })
+                          }
+                          className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        />
+                        <input
+                          type="password"
+                          required
+                          minLength={6}
+                          placeholder="Senha de acesso (mín. 6 caracteres)"
+                          value={editEmpAccessForm.senha}
+                          onChange={(e) =>
+                            setEditEmpAccessForm({ ...editEmpAccessForm, senha: e.target.value })
+                          }
+                          className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="flex-1 py-2 px-4 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-medium rounded-lg cursor-pointer"
+                >
+                  {submitting ? 'Salvando...' : 'Salvar alterações'}
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => setEditingEmployee(null)}
+                  className="py-2 px-4 border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-medium rounded-lg cursor-pointer"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Employee Confirmation Modal */}
+      {deletingEmployee && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4 no-print"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md p-6 space-y-4">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold text-red-700">Confirmar exclusão</p>
+                <h3 className="text-base font-bold text-slate-900">
+                  Excluir funcionário
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeletingEmployee(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 text-sm space-y-1">
+              <p className="font-semibold text-slate-900">{deletingEmployee.nome}</p>
+              <p className="text-xs text-slate-600 font-mono">
+                {deletingEmployee.qrCode} · CPF {formatCpf(deletingEmployee.cpf)}
+              </p>
+              <p className="text-xs text-slate-500">
+                {deletingEmployee.cargo} · {deletingEmployee.setor}
+              </p>
+            </div>
+
+            <p className="text-xs text-slate-600">
+              Esta ação remove o colaborador do quadro ativo e invalida o crachá QR Code na guarita. O histórico na trilha de auditoria será preservado.
+            </p>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => handleDeleteEmployee(deletingEmployee)}
+                className="flex-1 py-2 px-4 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-sm font-medium rounded-lg cursor-pointer"
+              >
+                {submitting ? 'Excluindo...' : 'Excluir permanentemente'}
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => setDeletingEmployee(null)}
+                className="py-2 px-4 border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-medium rounded-lg cursor-pointer"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

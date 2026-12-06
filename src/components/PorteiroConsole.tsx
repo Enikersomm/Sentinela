@@ -1,0 +1,1123 @@
+import { useMemo, useState } from 'react';
+import type { FormEvent } from 'react';
+import {
+  ArrowLeftRight,
+  CheckCircle2,
+  HardHat,
+  LogOut,
+  PackageCheck,
+  QrCode,
+  Search,
+  Shield,
+  Truck,
+  UserCheck,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
+import type {
+  AppStatePayload,
+  AuthUser,
+  Machine,
+  PartRelease,
+  ScanMatch,
+} from '../types';
+import {
+  createWalkinVisitorGateFs,
+  findScanMatch,
+  moveMachineGateFs,
+  releasePartGateFs,
+  stepVisitorGateFs,
+  toggleEmployeeGateFs,
+  toggleGuardShiftFs,
+} from '../lib/firestoreService';
+import { formatCpf, formatDateTime, formatTime } from '../lib/format';
+import { QrScannerPanel } from './QrScannerPanel';
+import { PWAInstallButton } from './PWAInstallButton';
+
+type PorteiroTab = 'qr_ponto' | 'frota' | 'terceiros' | 'pecas';
+
+interface PorteiroConsoleProps {
+  user: AuthUser;
+  state: AppStatePayload;
+  onFatalError: (err: Error) => void;
+  onLogout: () => void;
+}
+
+function isStructuredFirestoreError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  try {
+    const parsed = JSON.parse(err.message) as { operationType?: string; error?: string };
+    return Boolean(parsed && parsed.operationType && parsed.error);
+  } catch {
+    return false;
+  }
+}
+
+export function PorteiroConsole({
+  user,
+  state,
+  onFatalError,
+  onLogout,
+}: PorteiroConsoleProps) {
+  const [activeTab, setActiveTab] = useState<PorteiroTab>('qr_ponto');
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const [scanCode, setScanCode] = useState<string | null>(null);
+  const [scanLoading, setScanLoading] = useState(false);
+
+  const [empFilter, setEmpFilter] = useState('');
+  const [fleetFilter, setFleetFilter] = useState('');
+
+  const [machineModal, setMachineModal] = useState<Machine | null>(null);
+  const [moveForm, setMoveForm] = useState({ motorista: '', destinoObra: '', horimetro: '' });
+
+  const [partModal, setPartModal] = useState<PartRelease | null>(null);
+  const [releaseForm, setReleaseForm] = useState({ placaTransporte: '', observacaoPortaria: '' });
+
+  const [showWalkin, setShowWalkin] = useState(false);
+  const [walkinForm, setWalkinForm] = useState({
+    nome: '',
+    documento: '',
+    empresa: '',
+    motivo: '',
+    responsavel: '',
+    placa: '',
+  });
+
+  const isOnShift = state.activeGuard?.operatorId === user.id;
+
+  const scanMatch: ScanMatch | null = useMemo(() => {
+    if (!scanCode) return null;
+    try {
+      return findScanMatch(state, scanCode);
+    } catch {
+      return null;
+    }
+  }, [state, scanCode]);
+
+  const summary = useMemo(() => {
+    const funcDentro = state.employees.filter((e) => e.status === 'dentro').length;
+    const maqObra = state.machines.filter((m) => m.status === 'obra').length;
+    const visAguardando = state.visitors.filter((v) => v.status === 'aguardando').length;
+    const visDentro = state.visitors.filter((v) => v.status === 'dentro').length;
+    const pecasPendentes = state.parts.filter((p) => p.status === 'pendente').length;
+    return { funcDentro, maqObra, visAguardando, visDentro, pecasPendentes };
+  }, [state]);
+
+  const filteredEmployees = useMemo(() => {
+    const q = empFilter.trim().toLowerCase();
+    if (!q) return state.employees;
+    return state.employees.filter(
+      (e) =>
+        e.nome.toLowerCase().includes(q) ||
+        e.qrCode.toLowerCase().includes(q) ||
+        e.setor.toLowerCase().includes(q)
+    );
+  }, [state.employees, empFilter]);
+
+  const filteredMachines = useMemo(() => {
+    const q = fleetFilter.trim().toLowerCase();
+    if (!q) return state.machines;
+    return state.machines.filter(
+      (m) =>
+        m.nome.toLowerCase().includes(q) ||
+        m.codigo.toLowerCase().includes(q) ||
+        m.placa.toLowerCase().includes(q)
+    );
+  }, [state.machines, fleetFilter]);
+
+  function notify(type: 'ok' | 'err', text: string) {
+    setFeedback({ type, text });
+    window.setTimeout(() => {
+      setFeedback((prev) => (prev?.text === text ? null : prev));
+    }, 4500);
+  }
+
+  function handleActionError(err: unknown, fallback: string) {
+    if (isStructuredFirestoreError(err)) {
+      onFatalError(err as Error);
+      return;
+    }
+    notify('err', err instanceof Error ? err.message : fallback);
+  }
+
+  function handleScanCode(code: string) {
+    setScanLoading(true);
+    setFeedback(null);
+    try {
+      findScanMatch(state, code);
+      setScanCode(code);
+    } catch (err) {
+      setScanCode(null);
+      notify('err', err instanceof Error ? err.message : 'Código não localizado.');
+    } finally {
+      setScanLoading(false);
+    }
+  }
+
+  async function handleToggleShift() {
+    setBusy(true);
+    try {
+      const started = await toggleGuardShiftFs(user, state.activeGuard);
+      notify('ok', started ? 'Turno na guarita ativado.' : 'Turno da guarita pausado.');
+    } catch (err) {
+      handleActionError(err, 'Erro ao atualizar turno.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleEmployeeToggle(id: string, via: 'qr' | 'manual') {
+    const emp = state.employees.find((e) => e.id === id);
+    if (!emp) return;
+    setBusy(true);
+    try {
+      await toggleEmployeeGateFs(user, emp, via);
+      notify('ok', 'Movimentação de colaborador registrada na auditoria.');
+    } catch (err) {
+      handleActionError(err, 'Erro ao registrar ponto.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function openMachineMovement(m: Machine) {
+    setMachineModal(m);
+    setMoveForm({
+      motorista: m.motoristaAtual || '',
+      destinoObra: m.destinoAtual || m.obraPadrao,
+      horimetro: m.horimetro,
+    });
+  }
+
+  async function handleSubmitMachineMove(e: FormEvent) {
+    e.preventDefault();
+    if (!machineModal) return;
+    setBusy(true);
+    try {
+      await moveMachineGateFs(user, machineModal, {
+        motorista: machineModal.status === 'patio' ? moveForm.motorista : undefined,
+        destinoObra: machineModal.status === 'patio' ? moveForm.destinoObra : undefined,
+        horimetro: moveForm.horimetro,
+      });
+      setMachineModal(null);
+      notify('ok', 'Movimentação de frota gravada com sucesso.');
+    } catch (err) {
+      handleActionError(err, 'Erro ao movimentar frota.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleVisitorStep(id: string) {
+    const visitor = state.visitors.find((v) => v.id === id);
+    if (!visitor) return;
+    setBusy(true);
+    try {
+      await stepVisitorGateFs(user, visitor);
+      notify('ok', 'Registro de terceiro atualizado na guarita.');
+    } catch (err) {
+      handleActionError(err, 'Erro ao atualizar terceiro.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleWalkinSubmit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await createWalkinVisitorGateFs(user, state.visitors, walkinForm);
+      setWalkinForm({
+        nome: '',
+        documento: '',
+        empresa: '',
+        motivo: '',
+        responsavel: '',
+        placa: '',
+      });
+      setShowWalkin(false);
+      notify('ok', 'Entrada avulsa de terceiro liberada.');
+    } catch (err) {
+      handleActionError(err, 'Erro ao registrar terceiro.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function openPartReleaseModal(part: PartRelease) {
+    setPartModal(part);
+    setReleaseForm({ placaTransporte: '', observacaoPortaria: '' });
+  }
+
+  async function handleConfirmPartRelease(e: FormEvent) {
+    e.preventDefault();
+    if (!partModal) return;
+    setBusy(true);
+    try {
+      await releasePartGateFs(user, partModal, releaseForm);
+      setPartModal(null);
+      notify('ok', 'Conferência confirmada e saída da carga liberada.');
+    } catch (err) {
+      handleActionError(err, 'Erro ao liberar carga.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const tabs: Array<{ id: PorteiroTab; label: string; count?: number; icon: typeof QrCode }> = [
+    { id: 'qr_ponto', label: 'QR & Ponto', icon: QrCode },
+    { id: 'frota', label: 'Frota', count: summary.maqObra, icon: Truck },
+    {
+      id: 'terceiros',
+      label: 'Terceiros',
+      count: summary.visAguardando + summary.visDentro,
+      icon: HardHat,
+    },
+    { id: 'pecas', label: 'Peças / NF', count: summary.pecasPendentes, icon: PackageCheck },
+  ];
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
+      {/* Top Bar Contract: 3 zones */}
+      <header className="bg-slate-900 text-white border-b border-slate-800 sticky top-0 z-30">
+        <div className="max-w-5xl mx-auto px-4 h-14 sm:h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
+            <Shield className="w-5 h-5 text-blue-400 shrink-0" />
+            <span className="font-display font-bold text-sm sm:text-base tracking-tight text-white">
+              Guarita Portaria
+            </span>
+          </div>
+
+          <div className="hidden sm:flex items-center gap-2 text-xs text-slate-300 truncate">
+            <span className="truncate">Operador: {user.nome}</span>
+          </div>
+
+          <button
+            type="button"
+            onClick={onLogout}
+            className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-white text-xs font-medium rounded-lg border border-slate-700 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>Sair</span>
+          </button>
+        </div>
+      </header>
+
+      <main className="flex-1 max-w-5xl w-full mx-auto px-4 py-5 space-y-5">
+        {/* Guard Active Shift Strip */}
+        <section className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <UserCheck
+              className={`w-5 h-5 shrink-0 ${
+                isOnShift ? 'text-emerald-600' : 'text-amber-600'
+              }`}
+            />
+            <div>
+              <p className="text-sm font-semibold text-slate-900">
+                {user.nome}
+              </p>
+              <p className="text-xs text-slate-600 tabular-nums">
+                {isOnShift && state.activeGuard
+                  ? `Em turno ativo na guarita desde ${formatTime(state.activeGuard.turnoInicio)}`
+                  : state.activeGuard
+                  ? `Outro porteiro ativo: ${state.activeGuard.nome}`
+                  : 'Turno pausado'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <PWAInstallButton variant="subtle" />
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleToggleShift}
+              className={`min-h-[44px] px-4 py-2 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                isOnShift
+                  ? 'border-slate-300 text-slate-700 hover:bg-slate-100'
+                  : 'bg-emerald-600 hover:bg-emerald-700 border-emerald-600 text-white'
+              }`}
+            >
+              {isOnShift ? 'Pausar Turno' : 'Assumir Guarita'}
+            </button>
+          </div>
+        </section>
+
+        {feedback && (
+          <div
+            role="status"
+            className={`px-4 py-3 rounded-xl border text-sm flex items-center justify-between gap-3 ${
+              feedback.type === 'ok'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : 'bg-red-50 border-red-200 text-red-800'
+            }`}
+          >
+            <span>{feedback.text}</span>
+            <button
+              type="button"
+              onClick={() => setFeedback(null)}
+              className="text-current opacity-70 hover:opacity-100 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        {/* Operational Segmented Tab Bar */}
+        <nav
+          aria-label="Operações da portaria"
+          className="grid grid-cols-2 sm:grid-cols-4 gap-2"
+        >
+          {tabs.map((t) => {
+            const Icon = t.icon;
+            const active = activeTab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setActiveTab(t.id)}
+                className={`min-h-[46px] px-3 py-2.5 rounded-xl border text-sm font-medium flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer ${
+                  active
+                    ? 'bg-blue-600 border-blue-600 text-white'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span>{t.label}</span>
+                {typeof t.count === 'number' && t.count > 0 && (
+                  <span
+                    className={`font-mono text-xs tabular-nums ${
+                      active ? 'text-blue-100' : 'text-slate-500'
+                    }`}
+                  >
+                    ({t.count})
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* TAB 1: QR SCANNER & EMPLOYEE CHECK-IN/OUT */}
+        {activeTab === 'qr_ponto' && (
+          <div className="space-y-5">
+            <QrScannerPanel onCodeDetected={handleScanCode} loading={scanLoading} />
+
+            {/* Scanned Entity Action Card */}
+            {scanMatch && (
+              <section className="bg-white border border-blue-300 rounded-xl p-5 space-y-4">
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <p className="text-xs font-medium text-blue-700">
+                      {scanMatch.kind === 'employee' && 'Colaborador identificado'}
+                      {scanMatch.kind === 'machine' && 'Patrimônio / Frota identificado'}
+                      {scanMatch.kind === 'visitor' && 'Terceiro / Visitante identificado'}
+                      {scanMatch.kind === 'part' && 'Guia de Peças / NF identificada'}
+                    </p>
+                    <h3 className="text-lg font-bold text-slate-900 mt-0.5">
+                      {scanMatch.kind === 'part'
+                        ? `${scanMatch.item.nf} · ${scanMatch.item.descricao}`
+                        : scanMatch.item.nome}
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setScanCode(null)}
+                    className="p-1.5 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+
+                {scanMatch.kind === 'employee' && (
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-3 border-t border-slate-200">
+                    <div className="text-sm text-slate-600 space-y-0.5">
+                      <p>
+                        {scanMatch.item.cargo} · {scanMatch.item.setor}
+                      </p>
+                      <p className="text-xs font-mono text-slate-500">
+                        {scanMatch.item.qrCode} · CPF {formatCpf(scanMatch.item.cpf)}
+                      </p>
+                      <p className="text-xs font-semibold pt-1">
+                        Situação atual:{' '}
+                        <span
+                          className={
+                            scanMatch.item.status === 'dentro'
+                              ? 'text-emerald-700'
+                              : 'text-slate-600'
+                          }
+                        >
+                          {scanMatch.item.status === 'dentro' ? 'No pátio' : 'Fora da unidade'}
+                        </span>
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => handleEmployeeToggle(scanMatch.item.id, 'qr')}
+                      className={`min-h-[48px] px-5 py-2.5 rounded-lg text-sm font-semibold text-white whitespace-nowrap cursor-pointer ${
+                        scanMatch.item.status === 'dentro'
+                          ? 'bg-amber-600 hover:bg-amber-700'
+                          : 'bg-emerald-600 hover:bg-emerald-700'
+                      }`}
+                    >
+                      {scanMatch.item.status === 'dentro'
+                        ? 'Registrar Saída'
+                        : 'Registrar Entrada'}
+                    </button>
+                  </div>
+                )}
+
+                {scanMatch.kind === 'machine' && (
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-3 border-t border-slate-200">
+                    <div className="text-sm text-slate-600 space-y-0.5">
+                      <p className="font-mono text-xs text-slate-500">
+                        {scanMatch.item.codigo} · {scanMatch.item.placa} · {scanMatch.item.horimetro}
+                      </p>
+                      <p className="text-xs font-semibold pt-1">
+                        Localização:{' '}
+                        <span
+                          className={
+                            scanMatch.item.status === 'obra'
+                              ? 'text-amber-700'
+                              : 'text-emerald-700'
+                          }
+                        >
+                          {scanMatch.item.status === 'obra'
+                            ? `Em obra (${scanMatch.item.destinoAtual || scanMatch.item.obraPadrao})`
+                            : 'No pátio'}
+                        </span>
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => openMachineMovement(scanMatch.item)}
+                      className="min-h-[48px] px-5 py-2.5 rounded-lg text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 whitespace-nowrap cursor-pointer"
+                    >
+                      {scanMatch.item.status === 'patio'
+                        ? 'Registrar Saída p/ Obra'
+                        : 'Registrar Retorno ao Pátio'}
+                    </button>
+                  </div>
+                )}
+
+                {scanMatch.kind === 'visitor' && (
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-3 border-t border-slate-200">
+                    <div className="text-sm text-slate-600 space-y-0.5">
+                      <p>
+                        {scanMatch.item.empresa} · Doc. {scanMatch.item.documento}
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        Motivo: {scanMatch.item.motivo} · Resp.: {scanMatch.item.responsavel}
+                      </p>
+                    </div>
+                    {scanMatch.item.status !== 'saiu' ? (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleVisitorStep(scanMatch.item.id)}
+                        className="min-h-[48px] px-5 py-2.5 rounded-lg text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 whitespace-nowrap cursor-pointer"
+                      >
+                        {scanMatch.item.status === 'aguardando'
+                          ? 'Liberar Entrada'
+                          : 'Registrar Saída'}
+                      </button>
+                    ) : (
+                      <span className="text-xs font-medium text-slate-500">
+                        Visita já encerrada
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {scanMatch.kind === 'part' && (
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-3 border-t border-slate-200">
+                    <div className="text-sm text-slate-600 space-y-0.5">
+                      <p>
+                        {scanMatch.item.quantidade} · Destino: {scanMatch.item.destino}
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        Autorizado por {scanMatch.item.autorizadoPor}
+                      </p>
+                    </div>
+                    {scanMatch.item.status === 'pendente' ? (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => openPartReleaseModal(scanMatch.item)}
+                        className="min-h-[48px] px-5 py-2.5 rounded-lg text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 whitespace-nowrap cursor-pointer"
+                      >
+                        Conferir e Liberar Carga
+                      </button>
+                    ) : (
+                      <span className="text-xs font-semibold text-emerald-700">
+                        Já liberada às {formatTime(scanMatch.item.liberadoEm)}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* Quick Employee Gate List */}
+            <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+              <div className="p-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Users className="w-4 h-4 text-blue-600" />
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    Controle rápido de colaboradores ({summary.funcDentro} no pátio)
+                  </h3>
+                </div>
+                <div className="relative w-full sm:w-64">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="search"
+                    value={empFilter}
+                    onChange={(e) => setEmpFilter(e.target.value)}
+                    placeholder="Buscar nome ou setor..."
+                    className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+              </div>
+
+              <div className="divide-y divide-slate-200">
+                {filteredEmployees.length === 0 ? (
+                  <p className="p-6 text-center text-sm text-slate-500">
+                    Nenhum colaborador cadastrado no momento.
+                  </p>
+                ) : (
+                  filteredEmployees.map((emp) => (
+                    <div
+                      key={emp.id}
+                      className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70"
+                    >
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-sm text-slate-900">{emp.nome}</span>
+                          <span className="font-mono text-xs text-slate-400">{emp.qrCode}</span>
+                        </div>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          {emp.cargo} · {emp.setor}
+                          <span className="mx-1.5">·</span>
+                          <span
+                            className={
+                              emp.status === 'dentro'
+                                ? 'font-semibold text-emerald-700'
+                                : 'text-slate-500'
+                            }
+                          >
+                            {emp.status === 'dentro' ? 'No pátio' : 'Fora'}
+                          </span>
+                          {emp.ultimoRegistroEm && (
+                            <span className="tabular-nums">
+                              {' '}
+                              (às {formatTime(emp.ultimoRegistroEm)})
+                            </span>
+                          )}
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleEmployeeToggle(emp.id, 'manual')}
+                        className={`min-h-[44px] px-4 py-2 rounded-lg text-xs font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer ${
+                          emp.status === 'dentro'
+                            ? 'bg-slate-800 hover:bg-slate-900'
+                            : 'bg-blue-600 hover:bg-blue-700'
+                        }`}
+                      >
+                        {emp.status === 'dentro' ? 'Registrar Saída' : 'Registrar Entrada'}
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </section>
+          </div>
+        )}
+
+        {/* TAB 2: FROTA & MÁQUINAS */}
+        {activeTab === 'frota' && (
+          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="p-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Movimentação de frota e máquinas
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Registre saída para obra com motorista e destino, ou retorno ao pátio
+                </p>
+              </div>
+              <div className="relative w-full sm:w-64">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="search"
+                  value={fleetFilter}
+                  onChange={(e) => setFleetFilter(e.target.value)}
+                  placeholder="Buscar patrimônio ou placa..."
+                  className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+            </div>
+
+            <div className="divide-y divide-slate-200">
+              {filteredMachines.length === 0 ? (
+                <p className="p-6 text-center text-sm text-slate-500">
+                  Nenhum equipamento ou veículo cadastrado.
+                </p>
+              ) : (
+                filteredMachines.map((maq) => (
+                  <div
+                    key={maq.id}
+                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-xs font-semibold text-slate-700">
+                          {maq.codigo}
+                        </span>
+                        <span className="text-slate-300">·</span>
+                        <span className="font-semibold text-sm text-slate-900">{maq.nome}</span>
+                      </div>
+                      <p className="text-xs text-slate-500">
+                        <span className="font-mono">{maq.placa}</span>
+                        {maq.marca ? ` · ${maq.marca}` : ''} · {maq.categoria} · Leitura:{' '}
+                        <span className="font-mono tabular-nums">{maq.horimetro}</span>
+                      </p>
+                      <p className="text-xs">
+                        {maq.status === 'obra' ? (
+                          <span className="font-semibold text-amber-700">
+                            Em obra: {maq.destinoAtual || maq.obraPadrao} · Condutor:{' '}
+                            {maq.motoristaAtual}
+                          </span>
+                        ) : (
+                          <span className="font-semibold text-emerald-700">
+                            Disponível no pátio
+                          </span>
+                        )}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => openMachineMovement(maq)}
+                      className={`min-h-[44px] px-4 py-2 rounded-lg text-xs font-semibold text-white flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
+                        maq.status === 'patio'
+                          ? 'bg-blue-600 hover:bg-blue-700'
+                          : 'bg-emerald-600 hover:bg-emerald-700'
+                      }`}
+                    >
+                      <ArrowLeftRight className="w-4 h-4" />
+                      <span>
+                        {maq.status === 'patio'
+                          ? 'Registrar Saída p/ Obra'
+                          : 'Registrar Retorno ao Pátio'}
+                      </span>
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
+        )}
+
+        {/* TAB 3: TERCEIROS & VISITANTES */}
+        {activeTab === 'terceiros' && (
+          <div className="space-y-5">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Terceiros e visitantes autorizados
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Libere pré-cadastros do RH ou registre entrada avulsa na guarita
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowWalkin((v) => !v)}
+                className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <UserPlus className="w-4 h-4" />
+                <span>{showWalkin ? 'Fechar Formulário' : 'Entrada Avulsa'}</span>
+              </button>
+            </div>
+
+            {showWalkin && (
+              <form
+                onSubmit={handleWalkinSubmit}
+                className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"
+              >
+                <input
+                  type="text"
+                  required
+                  placeholder="Nome completo"
+                  value={walkinForm.nome}
+                  onChange={(e) => setWalkinForm({ ...walkinForm, nome: e.target.value })}
+                  className="px-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+                <input
+                  type="text"
+                  required
+                  placeholder="CPF ou RG"
+                  value={walkinForm.documento}
+                  onChange={(e) => setWalkinForm({ ...walkinForm, documento: e.target.value })}
+                  className="px-3 py-2.5 text-sm border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+                <input
+                  type="text"
+                  required
+                  placeholder="Empresa"
+                  value={walkinForm.empresa}
+                  onChange={(e) => setWalkinForm({ ...walkinForm, empresa: e.target.value })}
+                  className="px-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+                <input
+                  type="text"
+                  required
+                  placeholder="Motivo / Setor"
+                  value={walkinForm.motivo}
+                  onChange={(e) => setWalkinForm({ ...walkinForm, motivo: e.target.value })}
+                  className="px-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+                <input
+                  type="text"
+                  placeholder="Quem autorizou / Responsável"
+                  value={walkinForm.responsavel}
+                  onChange={(e) => setWalkinForm({ ...walkinForm, responsavel: e.target.value })}
+                  className="px-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    placeholder="Placa (opcional)"
+                    value={walkinForm.placa}
+                    onChange={(e) => setWalkinForm({ ...walkinForm, placa: e.target.value })}
+                    className="flex-1 min-w-0 px-3 py-2.5 text-sm border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg whitespace-nowrap cursor-pointer"
+                  >
+                    Liberar
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <section className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-200 overflow-hidden">
+              {state.visitors.length === 0 ? (
+                <p className="p-6 text-center text-sm text-slate-500">
+                  Nenhum visitante ou terceiro registrado.
+                </p>
+              ) : (
+                state.visitors.map((v) => (
+                  <div
+                    key={v.id}
+                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-sm text-slate-900">{v.nome}</span>
+                        <span className="font-mono text-xs text-slate-400">{v.qrCode}</span>
+                      </div>
+                      <p className="text-xs text-slate-600">
+                        {v.empresa} · Doc. <span className="font-mono">{v.documento}</span>
+                        {v.placa ? ` · Placa ${v.placa}` : ''}
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        {v.motivo} · Resp.: {v.responsavel}
+                      </p>
+                      <p className="text-xs">
+                        {v.status === 'aguardando' && (
+                          <span className="font-semibold text-amber-700">
+                            Pré-cadastrado · Aguardando chegada
+                          </span>
+                        )}
+                        {v.status === 'dentro' && (
+                          <span className="font-semibold text-emerald-700 tabular-nums">
+                            No pátio desde {formatTime(v.entradaEm)}
+                          </span>
+                        )}
+                        {v.status === 'saiu' && (
+                          <span className="text-slate-500 tabular-nums">
+                            Saída registrada às {formatTime(v.saidaEm)}
+                          </span>
+                        )}
+                      </p>
+                    </div>
+
+                    {v.status !== 'saiu' && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleVisitorStep(v.id)}
+                        className={`min-h-[44px] px-4 py-2 rounded-lg text-xs font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer ${
+                          v.status === 'aguardando'
+                            ? 'bg-blue-600 hover:bg-blue-700'
+                            : 'bg-slate-800 hover:bg-slate-900'
+                        }`}
+                      >
+                        {v.status === 'aguardando' ? 'Liberar Entrada' : 'Registrar Saída'}
+                      </button>
+                    )}
+                  </div>
+                ))
+              )}
+            </section>
+          </div>
+        )}
+
+        {/* TAB 4: CONFERÊNCIA PEÇAS / NF */}
+        {activeTab === 'pecas' && (
+          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="p-4 border-b border-slate-200">
+              <h2 className="text-base font-semibold text-slate-900">
+                Conferência física de peças e Notas Fiscais
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Confira volumes e notas fiscais antes de liberar a saída pelo portão
+              </p>
+            </div>
+
+            <div className="divide-y divide-slate-200">
+              {state.parts.length === 0 ? (
+                <p className="p-6 text-center text-sm text-slate-500">
+                  Nenhuma guia de peças ou Nota Fiscal emitida.
+                </p>
+              ) : (
+                state.parts.map((part) => (
+                  <div
+                    key={part.id}
+                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-xs font-bold text-slate-900">{part.nf}</span>
+                        <span className="text-slate-300">·</span>
+                        <span className="font-semibold text-sm text-slate-900">
+                          {part.descricao}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600">
+                        Quantidade: <strong>{part.quantidade}</strong> · Destino: {part.destino}
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        Autorizado por {part.autorizadoPor}
+                        {part.observacao ? ` · Obs.: ${part.observacao}` : ''}
+                      </p>
+                      {part.status === 'liberado' ? (
+                        <p className="text-xs font-semibold text-emerald-700 tabular-nums flex items-center gap-1.5 pt-0.5">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>
+                            Liberado às {formatDateTime(part.liberadoEm)} por {part.conferidoPor}
+                            {part.placaTransporte ? ` · Placa ${part.placaTransporte}` : ''}
+                          </span>
+                        </p>
+                      ) : (
+                        <p className="text-xs font-semibold text-amber-700 pt-0.5">
+                          Aguardando conferência física na portaria
+                        </p>
+                      )}
+                    </div>
+
+                    {part.status === 'pendente' && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => openPartReleaseModal(part)}
+                        className="min-h-[44px] px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        Conferir e Liberar
+                      </button>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
+        )}
+      </main>
+
+      {/* Machine Departure / Return Modal */}
+      {machineModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleSubmitMachineMove}
+            className="bg-white border border-slate-200 rounded-xl w-full max-w-md p-6 space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-xs font-medium text-slate-500">
+                  {machineModal.status === 'patio' ? 'Saída de Frota' : 'Retorno ao Pátio'}
+                </p>
+                <h3 className="text-base font-bold text-slate-900">
+                  {machineModal.codigo} · {machineModal.nome}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMachineModal(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {machineModal.status === 'patio' && (
+              <>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Motorista / Operador responsável
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={moveForm.motorista}
+                    onChange={(e) => setMoveForm({ ...moveForm, motorista: e.target.value })}
+                    placeholder="Nome do condutor"
+                    className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Obra / Destino
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={moveForm.destinoObra}
+                    onChange={(e) => setMoveForm({ ...moveForm, destinoObra: e.target.value })}
+                    placeholder="Ex: Obra Rodovia Norte km 42"
+                    className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+              </>
+            )}
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Leitura atual (Horímetro / Odômetro)
+              </label>
+              <input
+                type="text"
+                value={moveForm.horimetro}
+                onChange={(e) => setMoveForm({ ...moveForm, horimetro: e.target.value })}
+                placeholder="Ex: 142.450 km ou 4.835 h"
+                className="w-full px-3 py-2.5 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+            </div>
+
+            <div className="flex gap-2 pt-2">
+              <button
+                type="submit"
+                disabled={busy}
+                className="flex-1 min-h-[44px] py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg cursor-pointer"
+              >
+                {machineModal.status === 'patio' ? 'Confirmar Saída' : 'Confirmar Retorno'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setMachineModal(null)}
+                className="min-h-[44px] py-2.5 px-4 border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-medium rounded-lg cursor-pointer"
+              >
+                Cancelar
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Part / NF Release Modal */}
+      {partModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleConfirmPartRelease}
+            className="bg-white border border-slate-200 rounded-xl w-full max-w-md p-6 space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-xs font-medium text-slate-500">Conferência na Guarita</p>
+                <h3 className="text-base font-bold text-slate-900">
+                  {partModal.nf} · {partModal.descricao}
+                </h3>
+                <p className="text-xs text-slate-500 mt-1">
+                  {partModal.quantidade} · Destino: {partModal.destino}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPartModal(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Placa do veículo de transporte (opcional)
+              </label>
+              <input
+                type="text"
+                value={releaseForm.placaTransporte}
+                onChange={(e) =>
+                  setReleaseForm({ ...releaseForm, placaTransporte: e.target.value })
+                }
+                placeholder="Ex: ABC-1D23"
+                className="w-full px-3 py-2.5 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Observação da conferência física
+              </label>
+              <input
+                type="text"
+                value={releaseForm.observacaoPortaria}
+                onChange={(e) =>
+                  setReleaseForm({ ...releaseForm, observacaoPortaria: e.target.value })
+                }
+                placeholder="Ex: Volumes lacrados e NF conferida"
+                className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+            </div>
+
+            <div className="flex gap-2 pt-2">
+              <button
+                type="submit"
+                disabled={busy}
+                className="flex-1 min-h-[44px] py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold rounded-lg cursor-pointer"
+              >
+                Liberar Saída
+              </button>
+              <button
+                type="button"
+                onClick={() => setPartModal(null)}
+                className="min-h-[44px] py-2.5 px-4 border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-medium rounded-lg cursor-pointer"
+              >
+                Cancelar
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,709 @@
+{
+  "entities": {
+    "Operator": {
+      "title": "Operator",
+      "description": "Authorized gatehouse or HR/admin operator mapped by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the operator."
+        },
+        "nome": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Operator full name."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160,
+          "description": "Verified Google email address."
+        },
+        "cpf": {
+          "type": "string",
+          "pattern": "^[0-9]{0,11}$",
+          "maxLength": 11,
+          "description": "Optional 11-digit Brazilian CPF."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "porteiro"],
+          "description": "Access role."
+        },
+        "ativo": {
+          "type": "boolean",
+          "description": "Whether the operator account is active."
+        },
+        "inviteId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Optional invite ID used when claiming access."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["uid", "nome", "email", "cpf", "role", "ativo", "createdAt", "updatedAt"]
+    },
+    "OperatorInvite": {
+      "title": "OperatorInvite",
+      "description": "Admin-created pre-authorization inviting a Google email to an operator role.",
+      "type": "object",
+      "properties": {
+        "nome": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Invited operator display name."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160,
+          "description": "Lowercase invited Google email."
+        },
+        "cpf": {
+          "type": "string",
+          "pattern": "^[0-9]{0,11}$",
+          "maxLength": 11,
+          "description": "Optional 11-digit CPF."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "porteiro"],
+          "description": "Assigned role."
+        },
+        "ativo": {
+          "type": "boolean",
+          "description": "Whether the invite is active."
+        },
+        "createdBy": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Admin UID who created the invite."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["nome", "email", "cpf", "role", "ativo", "createdBy", "createdAt", "updatedAt"]
+    },
+    "GuardhouseState": {
+      "title": "GuardhouseState",
+      "description": "Singleton active guard shift state stored at system/guarita.",
+      "type": "object",
+      "properties": {
+        "ativo": {
+          "type": "boolean",
+          "description": "Whether a guard is currently on active shift."
+        },
+        "operatorId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID of the active guard or empty string."
+        },
+        "nome": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Name of the active guard or empty string."
+        },
+        "cpf": {
+          "type": "string",
+          "maxLength": 14,
+          "description": "CPF of the active guard or empty string."
+        },
+        "turnoInicio": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when shift started (optional when inactive)."
+        },
+        "updatedBy": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "UID of operator who updated the shift."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["ativo", "operatorId", "nome", "cpf", "updatedBy", "updatedAt"]
+    },
+    "SeedStatus": {
+      "title": "SeedStatus",
+      "description": "One-time sentinel record stored at system/seed_status.",
+      "type": "object",
+      "properties": {
+        "seeded": {
+          "type": "boolean",
+          "description": "True once initial demo data has been loaded."
+        },
+        "seededBy": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "UID of Admin who ran the seed."
+        },
+        "seededAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of seeding."
+        }
+      },
+      "required": ["seeded", "seededBy", "seededAt"]
+    },
+    "Employee": {
+      "title": "Employee",
+      "description": "Industrial employee with QR badge and entry/exit status.",
+      "type": "object",
+      "properties": {
+        "qrCode": {
+          "type": "string",
+          "pattern": "^FUNC-[0-9]{1,10}$",
+          "maxLength": 20,
+          "description": "Unique badge QR code."
+        },
+        "nome": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Employee full name."
+        },
+        "cpf": {
+          "type": "string",
+          "pattern": "^[0-9]{11}$",
+          "maxLength": 11,
+          "description": "11-digit CPF."
+        },
+        "matricula": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30,
+          "description": "Employee registration code."
+        },
+        "cargo": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Job title / profession."
+        },
+        "setor": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Department or worksite."
+        },
+        "turno": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40,
+          "description": "Work shift schedule."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["dentro", "fora"],
+          "description": "Current presence status."
+        },
+        "ultimoRegistroEm": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last gate check-in/out (nullable)."
+        },
+        "createdBy": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Creator UID."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "qrCode",
+        "nome",
+        "cpf",
+        "matricula",
+        "cargo",
+        "setor",
+        "turno",
+        "status",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Machine": {
+      "title": "Machine",
+      "description": "Fleet vehicle or heavy machinery asset tracked across yard and worksites.",
+      "type": "object",
+      "properties": {
+        "qrCode": {
+          "type": "string",
+          "pattern": "^MAQ-[0-9]{1,10}$",
+          "maxLength": 20,
+          "description": "Unique equipment QR tag."
+        },
+        "codigo": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 30,
+          "description": "Asset code / patrimonio."
+        },
+        "nome": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Brand and model display name."
+        },
+        "placa": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "License plate or serial identifier."
+        },
+        "categoria": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Fleet category."
+        },
+        "marca": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Manufacturer brand."
+        },
+        "obraPadrao": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Default worksite or yard location."
+        },
+        "horimetro": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30,
+          "description": "Hour meter or odometer reading."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["patio", "obra"],
+          "description": "Current location state."
+        },
+        "motoristaAtual": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Assigned driver when deployed (nullable)."
+        },
+        "destinoAtual": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Current destination worksite (nullable)."
+        },
+        "ultimoMovimentoEm": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last movement (nullable)."
+        },
+        "createdBy": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Creator UID."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "qrCode",
+        "codigo",
+        "nome",
+        "placa",
+        "categoria",
+        "obraPadrao",
+        "horimetro",
+        "status",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PartRelease": {
+      "title": "PartRelease",
+      "description": "Material/NF exit authorization requiring physical gatehouse verification.",
+      "type": "object",
+      "properties": {
+        "qrCode": {
+          "type": "string",
+          "pattern": "^PEC-[0-9]{1,10}$",
+          "maxLength": 20,
+          "description": "Unique part release QR code."
+        },
+        "nf": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40,
+          "description": "Invoice / NF number."
+        },
+        "descricao": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140,
+          "description": "Parts or cargo description."
+        },
+        "quantidade": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50,
+          "description": "Quantity or package count."
+        },
+        "destino": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Destination."
+        },
+        "autorizadoPor": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Authorizing admin/manager name."
+        },
+        "observacao": {
+          "type": "string",
+          "maxLength": 180,
+          "description": "Notes for gatehouse inspection."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pendente", "liberado"],
+          "description": "Release status (liberado is terminal)."
+        },
+        "criadoEm": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "liberadoEm": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server release timestamp (nullable)."
+        },
+        "conferidoPor": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Inspecting guard name (nullable)."
+        },
+        "placaTransporte": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Transport vehicle plate (nullable)."
+        },
+        "observacaoPortaria": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Gatehouse inspection notes (nullable)."
+        },
+        "createdBy": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Creator UID."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "qrCode",
+        "nf",
+        "descricao",
+        "quantidade",
+        "destino",
+        "autorizadoPor",
+        "observacao",
+        "status",
+        "criadoEm",
+        "createdBy",
+        "updatedAt"
+      ]
+    },
+    "Visitor": {
+      "title": "Visitor",
+      "description": "Third-party contractor or visitor pass.",
+      "type": "object",
+      "properties": {
+        "qrCode": {
+          "type": "string",
+          "pattern": "^VIS-[0-9]{1,10}$",
+          "maxLength": 20,
+          "description": "Unique visitor pass QR code."
+        },
+        "nome": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Visitor full name."
+        },
+        "documento": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 30,
+          "description": "CPF or RG document."
+        },
+        "empresa": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Contractor company."
+        },
+        "motivo": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140,
+          "description": "Visit purpose."
+        },
+        "responsavel": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Internal host/responsible person."
+        },
+        "placa": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Vehicle license plate."
+        },
+        "dataPrevista": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Scheduled date/time label."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["aguardando", "dentro", "saiu"],
+          "description": "Visit lifecycle state (saiu is terminal)."
+        },
+        "entradaEm": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of entry (nullable)."
+        },
+        "saidaEm": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of exit (nullable)."
+        },
+        "createdBy": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Creator UID."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "qrCode",
+        "nome",
+        "documento",
+        "empresa",
+        "motivo",
+        "responsavel",
+        "placa",
+        "dataPrevista",
+        "status",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable audit trail record for all operational events.",
+      "type": "object",
+      "properties": {
+        "timestamp": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server event timestamp."
+        },
+        "categoria": {
+          "type": "string",
+          "enum": ["funcionario", "frota", "terceiro", "peca", "guarita"],
+          "description": "Event category."
+        },
+        "acao": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Action description."
+        },
+        "alvo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Target entity summary."
+        },
+        "detalhes": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Structured event details."
+        },
+        "operadorId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "UID of the acting operator."
+        },
+        "operadorNome": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Operator name."
+        },
+        "operadorRole": {
+          "type": "string",
+          "enum": ["admin", "porteiro"],
+          "description": "Operator role."
+        }
+      },
+      "required": [
+        "timestamp",
+        "categoria",
+        "acao",
+        "alvo",
+        "detalhes",
+        "operadorId",
+        "operadorNome",
+        "operadorRole"
+      ]
+    },
+    "CpfLookup": {
+      "title": "CpfLookup",
+      "description": "Maps an 11-digit CPF to the Firebase Auth login email for gatehouse CPF+password login.",
+      "type": "object",
+      "properties": {
+        "cpf": {
+          "type": "string",
+          "pattern": "^[0-9]{11}$",
+          "maxLength": 11,
+          "description": "11-digit CPF key."
+        },
+        "authEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160,
+          "description": "Firebase Auth email associated with the operator."
+        },
+        "uid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Operator Firebase Auth UID."
+        },
+        "createdBy": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Admin UID who created the mapping."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["cpf", "authEmail", "uid", "createdBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/operators/{uid}": {
+      "schema": { "$ref": "#/entities/Operator" },
+      "description": "Authorized operator accounts keyed by Firebase Auth UID."
+    },
+    "/cpf_lookup/{cpf}": {
+      "schema": { "$ref": "#/entities/CpfLookup" },
+      "description": "Exact-key lookup mapping 11-digit CPF to Firebase Auth email."
+    },
+    "/operator_invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/OperatorInvite" },
+      "description": "Admin-managed Google email pre-authorizations."
+    },
+    "/system/guarita": {
+      "schema": { "$ref": "#/entities/GuardhouseState" },
+      "description": "Active guardhouse shift status."
+    },
+    "/system/seed_status": {
+      "schema": { "$ref": "#/entities/SeedStatus" },
+      "description": "One-time initial demo data sentinel."
+    },
+    "/employees/{employeeId}": {
+      "schema": { "$ref": "#/entities/Employee" },
+      "description": "Employees and QR badge presence state."
+    },
+    "/machines/{machineId}": {
+      "schema": { "$ref": "#/entities/Machine" },
+      "description": "Fleet vehicles and heavy machinery."
+    },
+    "/parts/{partId}": {
+      "schema": { "$ref": "#/entities/PartRelease" },
+      "description": "Parts and invoice physical release authorizations."
+    },
+    "/visitors/{visitorId}": {
+      "schema": { "$ref": "#/entities/Visitor" },
+      "description": "Contractors and third-party visitor passes."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable operational audit logs."
+    }
+  }
+}

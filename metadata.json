@@ -1,0 +1,6 @@
+{
+  "name": "Portaria Industrial & Frota",
+  "description": "Sistema de controle de portaria industrial, ponto por QR Code, gestão de frota e patrimônio, liberação de peças/NF e registro de terceiros com auditoria em tempo real.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

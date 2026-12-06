@@ -1,0 +1,544 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==================== GLOBAL HELPERS ====================
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidCpf(cpf) {
+      return cpf is string && cpf.size() == 11 && cpf.matches('^[0-9]{11}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function hasVerifiedEmail() {
+      return isVerifiedUser()
+        && ('email' in request.auth.token)
+        && request.auth.token.email is string;
+    }
+
+    function isBootstrappedAdmin() {
+      return hasVerifiedEmail() && request.auth.token.email.lower() == 'connectaaioguiacomercial@gmail.com';
+    }
+
+    function operatorDocExists() {
+      return exists(/databases/$(database)/documents/operators/$(request.auth.uid));
+    }
+
+    function operatorDoc() {
+      return get(/databases/$(database)/documents/operators/$(request.auth.uid)).data;
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isSignedIn() &&
+        isValidId(request.auth.uid) &&
+        operatorDocExists() &&
+        operatorDoc().role == 'admin' &&
+        operatorDoc().ativo == true
+      );
+    }
+
+    function isAuthorizedOperator() {
+      return isBootstrappedAdmin() || (
+        isSignedIn() &&
+        isValidId(request.auth.uid) &&
+        operatorDocExists() &&
+        operatorDoc().ativo == true &&
+        (operatorDoc().role == 'admin' || operatorDoc().role == 'porteiro')
+      );
+    }
+
+    // ==================== VALIDATION BLUEPRINTS ====================
+    function isValidOperator(data) {
+      return data.keys().hasAll(['uid', 'nome', 'email', 'cpf', 'role', 'ativo', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'nome', 'email', 'cpf', 'role', 'ativo', 'inviteId', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.nome is string && data.nome.size() >= 2 && data.nome.size() <= 100
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.cpf is string && data.cpf.size() <= 11 && data.cpf.matches('^[0-9]{0,11}$')
+        && data.role in ['admin', 'porteiro']
+        && data.ativo is bool
+        && (!('inviteId' in data) || (data.inviteId is string && isValidId(data.inviteId)))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCpfLookup(data) {
+      return data.keys().hasAll(['cpf', 'authEmail', 'uid', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['cpf', 'authEmail', 'uid', 'createdBy', 'createdAt'])
+        && isValidCpf(data.cpf)
+        && data.authEmail is string && data.authEmail.size() >= 3 && data.authEmail.size() <= 160
+        && isValidId(data.uid)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidOperatorInvite(data) {
+      return data.keys().hasAll(['nome', 'email', 'cpf', 'role', 'ativo', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['nome', 'email', 'cpf', 'role', 'ativo', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.nome is string && data.nome.size() >= 2 && data.nome.size() <= 100
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.cpf is string && data.cpf.size() <= 11 && data.cpf.matches('^[0-9]{0,11}$')
+        && data.role in ['admin', 'porteiro']
+        && data.ativo is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGuardhouseState(data) {
+      return data.keys().hasAll(['ativo', 'operatorId', 'nome', 'cpf', 'turnoInicio', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['ativo', 'operatorId', 'nome', 'cpf', 'turnoInicio', 'updatedBy', 'updatedAt'])
+        && data.ativo is bool
+        && data.operatorId is string && data.operatorId.size() <= 128
+        && data.nome is string && data.nome.size() <= 100
+        && data.cpf is string && data.cpf.size() <= 14
+        && (data.turnoInicio == null || data.turnoInicio is timestamp)
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSeedStatus(data) {
+      return data.keys().hasAll(['seeded', 'seededBy', 'seededAt'])
+        && data.keys().hasOnly(['seeded', 'seededBy', 'seededAt'])
+        && data.seeded == true
+        && isValidId(data.seededBy)
+        && data.seededAt is timestamp;
+    }
+
+    function isValidEmployee(data) {
+      return data.keys().hasAll(['qrCode', 'nome', 'cpf', 'matricula', 'cargo', 'setor', 'turno', 'status', 'ultimoRegistroEm', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['qrCode', 'nome', 'cpf', 'matricula', 'cargo', 'setor', 'turno', 'status', 'ultimoRegistroEm', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.qrCode is string && data.qrCode.size() >= 6 && data.qrCode.size() <= 20 && data.qrCode.matches('^FUNC-[0-9]{1,10}$')
+        && data.nome is string && data.nome.size() >= 2 && data.nome.size() <= 100
+        && data.cpf is string && data.cpf.size() == 11 && data.cpf.matches('^[0-9]{11}$')
+        && data.matricula is string && data.matricula.size() >= 1 && data.matricula.size() <= 30
+        && data.cargo is string && data.cargo.size() >= 2 && data.cargo.size() <= 80
+        && data.setor is string && data.setor.size() >= 2 && data.setor.size() <= 80
+        && data.turno is string && data.turno.size() >= 2 && data.turno.size() <= 40
+        && data.status in ['dentro', 'fora']
+        && (data.ultimoRegistroEm == null || data.ultimoRegistroEm is timestamp)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMachine(data) {
+      return data.keys().hasAll(['qrCode', 'codigo', 'nome', 'placa', 'categoria', 'obraPadrao', 'horimetro', 'status', 'motoristaAtual', 'destinoAtual', 'ultimoMovimentoEm', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['qrCode', 'codigo', 'nome', 'placa', 'categoria', 'marca', 'obraPadrao', 'horimetro', 'status', 'motoristaAtual', 'destinoAtual', 'ultimoMovimentoEm', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.qrCode is string && data.qrCode.size() >= 5 && data.qrCode.size() <= 20 && data.qrCode.matches('^MAQ-[0-9]{1,10}$')
+        && data.codigo is string && data.codigo.size() >= 2 && data.codigo.size() <= 30
+        && data.nome is string && data.nome.size() >= 2 && data.nome.size() <= 120
+        && data.placa is string && data.placa.size() >= 1 && data.placa.size() <= 40
+        && data.categoria is string && data.categoria.size() >= 2 && data.categoria.size() <= 80
+        && (!('marca' in data) || (data.marca is string && data.marca.size() <= 60))
+        && data.obraPadrao is string && data.obraPadrao.size() >= 2 && data.obraPadrao.size() <= 100
+        && data.horimetro is string && data.horimetro.size() >= 1 && data.horimetro.size() <= 30
+        && data.status in ['patio', 'obra']
+        && (data.motoristaAtual == null || (data.motoristaAtual is string && data.motoristaAtual.size() <= 100))
+        && (data.destinoAtual == null || (data.destinoAtual is string && data.destinoAtual.size() <= 120))
+        && (data.ultimoMovimentoEm == null || data.ultimoMovimentoEm is timestamp)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPartRelease(data) {
+      return data.keys().hasAll(['qrCode', 'nf', 'descricao', 'quantidade', 'destino', 'autorizadoPor', 'observacao', 'status', 'criadoEm', 'liberadoEm', 'conferidoPor', 'placaTransporte', 'observacaoPortaria', 'createdBy', 'updatedAt'])
+        && data.keys().hasOnly(['qrCode', 'nf', 'descricao', 'quantidade', 'destino', 'autorizadoPor', 'observacao', 'status', 'criadoEm', 'liberadoEm', 'conferidoPor', 'placaTransporte', 'observacaoPortaria', 'createdBy', 'updatedAt'])
+        && data.qrCode is string && data.qrCode.size() >= 5 && data.qrCode.size() <= 20 && data.qrCode.matches('^PEC-[0-9]{1,10}$')
+        && data.nf is string && data.nf.size() >= 2 && data.nf.size() <= 40
+        && data.descricao is string && data.descricao.size() >= 2 && data.descricao.size() <= 140
+        && data.quantidade is string && data.quantidade.size() >= 1 && data.quantidade.size() <= 50
+        && data.destino is string && data.destino.size() >= 2 && data.destino.size() <= 100
+        && data.autorizadoPor is string && data.autorizadoPor.size() >= 2 && data.autorizadoPor.size() <= 100
+        && data.observacao is string && data.observacao.size() <= 180
+        && data.status in ['pendente', 'liberado']
+        && data.criadoEm is timestamp
+        && (data.liberadoEm == null || data.liberadoEm is timestamp)
+        && (data.conferidoPor == null || (data.conferidoPor is string && data.conferidoPor.size() <= 100))
+        && (data.placaTransporte == null || (data.placaTransporte is string && data.placaTransporte.size() <= 20))
+        && (data.observacaoPortaria == null || (data.observacaoPortaria is string && data.observacaoPortaria.size() <= 160))
+        && isValidId(data.createdBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVisitor(data) {
+      return data.keys().hasAll(['qrCode', 'nome', 'documento', 'empresa', 'motivo', 'responsavel', 'placa', 'dataPrevista', 'status', 'entradaEm', 'saidaEm', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['qrCode', 'nome', 'documento', 'empresa', 'motivo', 'responsavel', 'placa', 'dataPrevista', 'status', 'entradaEm', 'saidaEm', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.qrCode is string && data.qrCode.size() >= 5 && data.qrCode.size() <= 20 && data.qrCode.matches('^VIS-[0-9]{1,10}$')
+        && data.nome is string && data.nome.size() >= 2 && data.nome.size() <= 100
+        && data.documento is string && data.documento.size() >= 3 && data.documento.size() <= 30
+        && data.empresa is string && data.empresa.size() >= 2 && data.empresa.size() <= 100
+        && data.motivo is string && data.motivo.size() >= 2 && data.motivo.size() <= 140
+        && data.responsavel is string && data.responsavel.size() >= 2 && data.responsavel.size() <= 100
+        && data.placa is string && data.placa.size() <= 20
+        && data.dataPrevista is string && data.dataPrevista.size() >= 1 && data.dataPrevista.size() <= 40
+        && data.status in ['aguardando', 'dentro', 'saiu']
+        && (data.entradaEm == null || data.entradaEm is timestamp)
+        && (data.saidaEm == null || data.saidaEm is timestamp)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['timestamp', 'categoria', 'acao', 'alvo', 'detalhes', 'operadorId', 'operadorNome', 'operadorRole'])
+        && data.keys().hasOnly(['timestamp', 'categoria', 'acao', 'alvo', 'detalhes', 'operadorId', 'operadorNome', 'operadorRole'])
+        && data.timestamp is timestamp
+        && data.categoria in ['funcionario', 'frota', 'terceiro', 'peca', 'guarita']
+        && data.acao is string && data.acao.size() >= 2 && data.acao.size() <= 100
+        && data.alvo is string && data.alvo.size() >= 1 && data.alvo.size() <= 160
+        && data.detalhes is string && data.detalhes.size() <= 300
+        && isValidId(data.operadorId)
+        && data.operadorNome is string && data.operadorNome.size() >= 2 && data.operadorNome.size() <= 100
+        && data.operadorRole in ['admin', 'porteiro'];
+    }
+
+    // ==================== COLLECTION RULES ====================
+
+    // Connection check endpoint
+    match /test/connection {
+      allow get: if true;
+      allow list, create, update, delete: if false;
+    }
+
+    // Exact-CPF to authEmail lookup for CPF+Password gatehouse login (list strictly denied)
+    match /cpf_lookup/{cpf} {
+      allow get: if isValidCpf(cpf);
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && isValidCpf(cpf)
+        && isValidCpfLookup(incoming())
+        && incoming().cpf == cpf
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && isAdmin();
+
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidCpf(cpf) && isAdmin();
+    }
+
+    // Operators (PII isolated: self or admin only)
+    match /operators/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (uid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (isAdmin() || resource.data.uid == request.auth.uid);
+
+      allow create: if isSignedIn()
+        && isValidId(uid)
+        && isValidOperator(incoming())
+        && incoming().uid == uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isBootstrappedAdmin() && uid == request.auth.uid && incoming().role == 'admin' && incoming().ativo == true)
+          || isAdmin()
+          || (
+            hasVerifiedEmail()
+            && uid == request.auth.uid
+            && ('inviteId' in incoming())
+            && isValidId(incoming().inviteId)
+            && exists(/databases/$(database)/documents/operator_invites/$(incoming().inviteId))
+            && get(/databases/$(database)/documents/operator_invites/$(incoming().inviteId)).data.email == request.auth.token.email.lower()
+            && get(/databases/$(database)/documents/operator_invites/$(incoming().inviteId)).data.ativo == true
+            && incoming().role == get(/databases/$(database)/documents/operator_invites/$(incoming().inviteId)).data.role
+            && incoming().email == request.auth.token.email.lower()
+            && incoming().ativo == true
+          )
+        );
+
+      allow update: if isSignedIn()
+        && isValidId(uid)
+        && isValidOperator(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'cpf', 'role', 'ativo', 'updatedAt'])
+        && isAdmin();
+
+      allow delete: if false;
+    }
+
+    // Operator Invites (PII isolated: admin or invited verified Google email owner)
+    match /operator_invites/{inviteId} {
+      allow get: if hasVerifiedEmail() && isValidId(inviteId) && (
+        isAdmin() || resource.data.email == request.auth.token.email.lower()
+      );
+      allow list: if hasVerifiedEmail() && (
+        isAdmin() || resource.data.email == request.auth.token.email.lower()
+      );
+
+      allow create: if isSignedIn()
+        && isValidId(inviteId)
+        && isValidOperatorInvite(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isSignedIn()
+        && isValidId(inviteId)
+        && isValidOperatorInvite(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'cpf', 'role', 'ativo', 'updatedAt'])
+        && isAdmin();
+
+      allow delete: if isSignedIn() && isValidId(inviteId) && isAdmin();
+    }
+
+    // System Singletons (guarita shift & seed sentinel)
+    match /system/{docId} {
+      allow get: if isSignedIn() && (docId == 'guarita' || docId == 'seed_status') && isAuthorizedOperator();
+      allow list: if false;
+
+      allow create: if isSignedIn() && (
+        (
+          docId == 'guarita'
+          && isValidGuardhouseState(incoming())
+          && incoming().updatedBy == request.auth.uid
+          && incoming().updatedAt == request.time
+          && isAuthorizedOperator()
+        ) || (
+          docId == 'seed_status'
+          && isValidSeedStatus(incoming())
+          && incoming().seededBy == request.auth.uid
+          && incoming().seededAt == request.time
+          && isAdmin()
+        )
+      );
+
+      allow update: if isSignedIn()
+        && docId == 'guarita'
+        && isValidGuardhouseState(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['ativo', 'operatorId', 'nome', 'cpf', 'turnoInicio', 'updatedBy', 'updatedAt'])
+        && isAuthorizedOperator()
+        && (
+          isAdmin()
+          || (incoming().ativo == true && incoming().operatorId == request.auth.uid && incoming().turnoInicio == request.time)
+          || (incoming().ativo == false && existing().operatorId == request.auth.uid && incoming().operatorId == '' && incoming().nome == '' && incoming().cpf == '' && incoming().turnoInicio == null)
+        );
+
+      allow delete: if false;
+    }
+
+    // Employees
+    match /employees/{employeeId} {
+      allow get: if isSignedIn() && isValidId(employeeId) && isAuthorizedOperator();
+      allow list: if isSignedIn() && isAuthorizedOperator();
+
+      allow create: if isSignedIn()
+        && isValidId(employeeId)
+        && isValidEmployee(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().ultimoRegistroEm == null
+        && isAdmin();
+
+      allow update: if isSignedIn()
+        && isValidId(employeeId)
+        && isValidEmployee(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().qrCode == existing().qrCode
+        && incoming().updatedAt == request.time
+        && isAuthorizedOperator()
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'cpf', 'matricula', 'cargo', 'setor', 'turno', 'status', 'ultimoRegistroEm', 'updatedAt']))
+          ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'ultimoRegistroEm', 'updatedAt'])
+            && incoming().status != existing().status
+            && incoming().ultimoRegistroEm == request.time
+          )
+        );
+
+      allow delete: if isSignedIn() && isValidId(employeeId) && isAdmin();
+    }
+
+    // Machines / Fleet
+    match /machines/{machineId} {
+      allow get: if isSignedIn() && isValidId(machineId) && isAuthorizedOperator();
+      allow list: if isSignedIn() && isAuthorizedOperator();
+
+      allow create: if isSignedIn()
+        && isValidId(machineId)
+        && isValidMachine(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().status == 'patio'
+        && incoming().motoristaAtual == null
+        && incoming().destinoAtual == null
+        && incoming().ultimoMovimentoEm == null
+        && isAdmin();
+
+      allow update: if isSignedIn()
+        && isValidId(machineId)
+        && isValidMachine(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().qrCode == existing().qrCode
+        && incoming().updatedAt == request.time
+        && isAuthorizedOperator()
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['codigo', 'nome', 'placa', 'categoria', 'marca', 'obraPadrao', 'horimetro', 'status', 'motoristaAtual', 'destinoAtual', 'ultimoMovimentoEm', 'updatedAt']))
+          ||
+          (
+            existing().status == 'patio'
+            && incoming().status == 'obra'
+            && incoming().motoristaAtual is string && incoming().motoristaAtual.size() >= 2
+            && incoming().destinoAtual is string && incoming().destinoAtual.size() >= 2
+            && incoming().ultimoMovimentoEm == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'motoristaAtual', 'destinoAtual', 'horimetro', 'ultimoMovimentoEm', 'updatedAt'])
+          )
+          ||
+          (
+            existing().status == 'obra'
+            && incoming().status == 'patio'
+            && incoming().motoristaAtual == null
+            && incoming().destinoAtual == null
+            && incoming().ultimoMovimentoEm == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'motoristaAtual', 'destinoAtual', 'horimetro', 'ultimoMovimentoEm', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isSignedIn() && isValidId(machineId) && isAdmin();
+    }
+
+    // Parts / NF Releases (Terminal state lock at 'liberado')
+    match /parts/{partId} {
+      allow get: if isSignedIn() && isValidId(partId) && isAuthorizedOperator();
+      allow list: if isSignedIn() && isAuthorizedOperator();
+
+      allow create: if isSignedIn()
+        && isValidId(partId)
+        && isValidPartRelease(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().criadoEm == request.time
+        && incoming().updatedAt == request.time
+        && incoming().status == 'pendente'
+        && incoming().liberadoEm == null
+        && incoming().conferidoPor == null
+        && incoming().placaTransporte == null
+        && incoming().observacaoPortaria == null
+        && isAdmin();
+
+      allow update: if isSignedIn()
+        && isValidId(partId)
+        && isValidPartRelease(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().criadoEm == existing().criadoEm
+        && incoming().qrCode == existing().qrCode
+        && incoming().updatedAt == request.time
+        && isAuthorizedOperator()
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['nf', 'descricao', 'quantidade', 'destino', 'observacao', 'status', 'liberadoEm', 'conferidoPor', 'placaTransporte', 'observacaoPortaria', 'updatedAt']))
+          ||
+          (
+            existing().status == 'pendente'
+            && incoming().status == 'liberado'
+            && incoming().liberadoEm == request.time
+            && incoming().conferidoPor is string && incoming().conferidoPor.size() >= 2
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'liberadoEm', 'conferidoPor', 'placaTransporte', 'observacaoPortaria', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isSignedIn() && isValidId(partId) && isAdmin();
+    }
+
+    // Visitors / Contractors (Linear state transitions + Terminal lock at 'saiu')
+    match /visitors/{visitorId} {
+      allow get: if isSignedIn() && isValidId(visitorId) && isAuthorizedOperator();
+      allow list: if isSignedIn() && isAuthorizedOperator();
+
+      allow create: if isSignedIn()
+        && isValidId(visitorId)
+        && isValidVisitor(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().saidaEm == null
+        && isAuthorizedOperator()
+        && (
+          (isAdmin() && incoming().status == 'aguardando' && incoming().entradaEm == null)
+          ||
+          (incoming().status == 'dentro' && incoming().entradaEm == request.time)
+        );
+
+      allow update: if isSignedIn()
+        && isValidId(visitorId)
+        && isValidVisitor(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().qrCode == existing().qrCode
+        && incoming().updatedAt == request.time
+        && isAuthorizedOperator()
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'documento', 'empresa', 'motivo', 'responsavel', 'placa', 'dataPrevista', 'status', 'entradaEm', 'saidaEm', 'updatedAt']))
+          ||
+          (
+            existing().status == 'aguardando'
+            && incoming().status == 'dentro'
+            && incoming().entradaEm == request.time
+            && incoming().saidaEm == null
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'entradaEm', 'placa', 'updatedAt'])
+          )
+          ||
+          (
+            existing().status == 'dentro'
+            && incoming().status == 'saiu'
+            && incoming().entradaEm == existing().entradaEm
+            && incoming().saidaEm == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'saidaEm', 'placa', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isSignedIn() && isValidId(visitorId) && isAdmin();
+    }
+
+    // Immutable Audit Logs
+    match /audit_logs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && isAdmin();
+      allow list: if isSignedIn() && isAdmin();
+
+      allow create: if isSignedIn()
+        && isValidId(logId)
+        && isValidAuditLog(incoming())
+        && incoming().operadorId == request.auth.uid
+        && incoming().timestamp == request.time
+        && isAuthorizedOperator();
+
+      allow update, delete: if false;
+    }
+  }
+}
