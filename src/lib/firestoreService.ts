@@ -122,7 +122,8 @@ export async function resolveOperatorSession(fbUser: FirebaseUser): Promise<Sess
 
   if (opSnap.exists()) {
     const data = opSnap.data();
-    if (!data.ativo) {
+    const role = data.role === 'admin' ? 'admin' : data.role === 'porteiro' ? 'porteiro' : null;
+    if (data.ativo !== true || !role) {
       return { status: 'disabled', email: String(data.email || rawEmail) };
     }
     return {
@@ -132,7 +133,7 @@ export async function resolveOperatorSession(fbUser: FirebaseUser): Promise<Sess
         nome: String(data.nome || fbUser.displayName || 'Operador'),
         email: String(data.email || rawEmail),
         cpf: String(data.cpf || ''),
-        role: data.role === 'admin' ? 'admin' : 'porteiro',
+        role,
       },
     };
   }
@@ -682,12 +683,13 @@ export async function createEmployeeFs(
 
   if (options?.access?.enabled) {
     const existingOps = options.existingOperators || [];
-    const rawEmail = cleanStr(options.access.email, 160).toLowerCase();
+    const rawInput = cleanStr(options.access.email, 160).toLowerCase();
+    const rawEmail = !rawInput.includes('@') && cleanCpf(rawInput) === cpf ? '' : rawInput;
     const senha = options.access.senha.trim();
     accessRole = options.access.role === 'admin' ? 'admin' : 'porteiro';
 
     if (rawEmail && (!rawEmail.includes('@') || !rawEmail.includes('.'))) {
-      throw new Error('Informe um e-mail de acesso válido.');
+      throw new Error('Informe um e-mail válido ou deixe o campo em branco para entrar com o CPF.');
     }
     if (senha.length < 6) {
       throw new Error('A senha de acesso deve ter no mínimo 6 caracteres.');
@@ -836,12 +838,13 @@ export async function updateEmployeeFs(
 
   if (options?.access?.enabled) {
     const existingOps = options.existingOperators || [];
-    const rawEmail = cleanStr(options.access.email, 160).toLowerCase();
+    const rawInput = cleanStr(options.access.email, 160).toLowerCase();
+    const rawEmail = !rawInput.includes('@') && cleanCpf(rawInput) === cpf ? '' : rawInput;
     const senha = options.access.senha.trim();
     accessRole = options.access.role === 'admin' ? 'admin' : 'porteiro';
 
     if (rawEmail && (!rawEmail.includes('@') || !rawEmail.includes('.'))) {
-      throw new Error('Informe um e-mail de acesso válido.');
+      throw new Error('Informe um e-mail válido ou deixe o campo em branco para entrar com o CPF.');
     }
     if (senha.length < 6) {
       throw new Error('A senha de acesso deve ter no mínimo 6 caracteres.');
@@ -1232,8 +1235,14 @@ export async function createOperatorWithCredentialsFs(
   }
 ): Promise<void> {
   const nome = cleanStr(input.nome, 100);
-  const rawEmail = cleanStr(input.email, 160).toLowerCase();
-  const cpf = cleanCpf(input.cpf);
+  const rawInput = cleanStr(input.email, 160).toLowerCase();
+  const rawInputDigits = cleanCpf(rawInput);
+  let cpf = cleanCpf(input.cpf);
+  let rawEmail = rawInput;
+  if (rawInput && !rawInput.includes('@') && rawInputDigits.length === 11) {
+    if (!cpf) cpf = rawInputDigits;
+    if (cpf === rawInputDigits) rawEmail = '';
+  }
   const senha = input.senha.trim();
   const role: UserRole = input.role === 'admin' ? 'admin' : 'porteiro';
 
@@ -1244,7 +1253,7 @@ export async function createOperatorWithCredentialsFs(
     throw new Error('Informe o e-mail de acesso ou o CPF (11 dígitos) do operador.');
   }
   if (rawEmail && (!rawEmail.includes('@') || !rawEmail.includes('.'))) {
-    throw new Error('Informe um e-mail válido.');
+    throw new Error('Informe um e-mail válido ou deixe o campo em branco para usar apenas o CPF.');
   }
   if (cpf.length > 0 && cpf.length !== 11) {
     throw new Error('O CPF deve conter exatamente 11 dígitos numéricos.');

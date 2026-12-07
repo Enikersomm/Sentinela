@@ -1,6 +1,8 @@
 import { Component } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
-import { AlertTriangle, RotateCcw } from 'lucide-react';
+import { AlertTriangle, LogOut, RotateCcw } from 'lucide-react';
+import { signOut } from 'firebase/auth';
+import { auth } from '../lib/firebase';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -51,6 +53,12 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     window.location.reload();
   };
 
+  handleSignOutAndReload = async () => {
+    await signOut(auth).catch(() => {});
+    this.setState({ error: null });
+    window.location.reload();
+  };
+
   render() {
     if (this.state.error) {
       const { title, detail } = parseErrorMessage(this.state.error.message);
@@ -66,14 +74,24 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
                 <p className="text-xs text-slate-600 mt-1 break-words">{detail}</p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={this.handleReset}
-              className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <RotateCcw className="w-4 h-4" />
-              <span>Recarregar Aplicação</span>
-            </button>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <button
+                type="button"
+                onClick={this.handleReset}
+                className="flex-1 py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span>Recarregar</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void this.handleSignOutAndReload()}
+                className="py-2.5 px-4 border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-medium rounded-lg flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>Trocar Conta</span>
+              </button>
+            </div>
           </div>
         </div>
       );

@@ -9,7 +9,7 @@ service cloud.firestore {
 
     // ==================== GLOBAL HELPERS ====================
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
     }
 
     function isValidCpf(cpf) {
@@ -29,7 +29,9 @@ service cloud.firestore {
     }
 
     function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn()
+        && ('email_verified' in request.auth.token)
+        && request.auth.token.email_verified == true;
     }
 
     function hasVerifiedEmail() {
@@ -50,13 +52,19 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/operators/$(request.auth.uid)).data;
     }
 
+    function hasOperatorRole(data, allowedRoles) {
+      return ('ativo' in data)
+        && data.ativo == true
+        && ('role' in data)
+        && (data.role in allowedRoles);
+    }
+
     function isAdmin() {
       return isBootstrappedAdmin() || (
         isSignedIn() &&
         isValidId(request.auth.uid) &&
         operatorDocExists() &&
-        operatorDoc().role == 'admin' &&
-        operatorDoc().ativo == true
+        hasOperatorRole(operatorDoc(), ['admin'])
       );
     }
 
@@ -65,8 +73,7 @@ service cloud.firestore {
         isSignedIn() &&
         isValidId(request.auth.uid) &&
         operatorDocExists() &&
-        operatorDoc().ativo == true &&
-        (operatorDoc().role == 'admin' || operatorDoc().role == 'porteiro')
+        hasOperatorRole(operatorDoc(), ['admin', 'porteiro'])
       );
     }
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import type { User as FirebaseUser } from 'firebase/auth';
 import { auth } from './lib/firebase';
@@ -37,6 +37,7 @@ function AppContent() {
   const [accessDenied, setAccessDenied] = useState<AccessDeniedState | null>(null);
   const [appState, setAppState] = useState<AppStatePayload | null>(null);
   const [fatalError, setFatalError] = useState<Error | null>(null);
+  const verifySeqRef = useRef(0);
 
   const handleSplashComplete = useCallback(() => {
     setShowSplash(false);
@@ -52,6 +53,9 @@ function AppContent() {
   }, []);
 
   const verifySession = useCallback(async (currentFbUser: FirebaseUser | null) => {
+    const seq = ++verifySeqRef.current;
+    setFatalError(null);
+
     if (!currentFbUser) {
       setUser(null);
       setAccessDenied(null);
@@ -63,6 +67,7 @@ function AppContent() {
     setAuthLoading(true);
     try {
       const resolution = await resolveOperatorSession(currentFbUser);
+      if (verifySeqRef.current !== seq) return;
       if (resolution.status === 'authorized') {
         setUser(resolution.user);
         setAccessDenied(null);
@@ -81,9 +86,12 @@ function AppContent() {
         });
       }
     } catch (err) {
+      if (verifySeqRef.current !== seq) return;
       setFatalError(err instanceof Error ? err : new Error(String(err)));
     } finally {
-      setAuthLoading(false);
+      if (verifySeqRef.current === seq) {
+        setAuthLoading(false);
+      }
     }
   }, []);
 

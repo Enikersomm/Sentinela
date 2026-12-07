@@ -1507,8 +1507,9 @@ export function AdminDashboard({
                             <option value="admin">RH / Administração (Painel Admin)</option>
                           </select>
                           <input
-                            type="email"
-                            placeholder="E-mail de acesso (opcional — pode logar com CPF)"
+                            type="text"
+                            inputMode="email"
+                            placeholder="E-mail (opcional — deixe em branco para usar só o CPF)"
                             value={empAccessForm.email}
                             onChange={(e) =>
                               setEmpAccessForm({ ...empAccessForm, email: e.target.value })
@@ -2201,11 +2202,12 @@ export function AdminDashboard({
                     className="px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
                   <input
-                    type="email"
+                    type={opAuthMethod === 'google' ? 'email' : 'text'}
+                    inputMode="email"
                     required={opAuthMethod === 'google'}
                     placeholder={
                       opAuthMethod === 'credentials'
-                        ? 'E-mail (opcional se informar CPF)'
+                        ? 'E-mail (opcional — deixe vazio se usar CPF)'
                         : 'E-mail Google (obrigatório)'
                     }
                     value={opForm.email}
@@ -2663,8 +2665,9 @@ export function AdminDashboard({
                           <option value="admin">RH / Administração (Painel Admin)</option>
                         </select>
                         <input
-                          type="email"
-                          placeholder="E-mail de acesso (opcional se usar CPF)"
+                          type="text"
+                          inputMode="email"
+                          placeholder="E-mail (opcional — deixe em branco para usar só o CPF)"
                           value={editEmpAccessForm.email}
                           onChange={(e) =>
                             setEditEmpAccessForm({ ...editEmpAccessForm, email: e.target.value })
