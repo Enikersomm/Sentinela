@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 const SPLASH_DURATION_MS = 5000;
 const SENTINELA_LOGO_SRC =
@@ -13,6 +13,8 @@ interface SplashScreenProps {
 export function SplashScreen({ onComplete }: SplashScreenProps) {
   const [elapsedMs, setElapsedMs] = useState(0);
   const [fadingOut, setFadingOut] = useState(false);
+  const onCompleteRef = useRef(onComplete);
+  onCompleteRef.current = onComplete;
 
   useEffect(() => {
     const start = performance.now();
@@ -32,7 +34,7 @@ export function SplashScreen({ onComplete }: SplashScreenProps) {
     }, SPLASH_DURATION_MS - 350);
 
     const doneTimer = window.setTimeout(() => {
-      onComplete();
+      onCompleteRef.current();
     }, SPLASH_DURATION_MS);
 
     return () => {
@@ -40,7 +42,7 @@ export function SplashScreen({ onComplete }: SplashScreenProps) {
       window.clearTimeout(fadeTimer);
       window.clearTimeout(doneTimer);
     };
-  }, [onComplete]);
+  }, []);
 
   const progressPct = Math.min(100, (elapsedMs / SPLASH_DURATION_MS) * 100);
   const remainingSec = Math.max(0, Math.ceil((SPLASH_DURATION_MS - elapsedMs) / 1000));

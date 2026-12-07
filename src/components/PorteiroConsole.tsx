@@ -10,6 +10,7 @@ import {
   Search,
   Shield,
   Truck,
+  User,
   UserCheck,
   UserPlus,
   Users,
@@ -440,25 +441,39 @@ export function PorteiroConsole({
 
                 {scanMatch.kind === 'employee' && (
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-3 border-t border-slate-200">
-                    <div className="text-sm text-slate-600 space-y-0.5">
-                      <p>
-                        {scanMatch.item.cargo} · {scanMatch.item.setor}
-                      </p>
-                      <p className="text-xs font-mono text-slate-500">
-                        {scanMatch.item.qrCode} · CPF {formatCpf(scanMatch.item.cpf)}
-                      </p>
-                      <p className="text-xs font-semibold pt-1">
-                        Situação atual:{' '}
-                        <span
-                          className={
-                            scanMatch.item.status === 'dentro'
-                              ? 'text-emerald-700'
-                              : 'text-slate-600'
-                          }
-                        >
-                          {scanMatch.item.status === 'dentro' ? 'No pátio' : 'Fora da unidade'}
-                        </span>
-                      </p>
+                    <div className="flex items-center gap-3.5">
+                      {scanMatch.item.foto3x4 ? (
+                        <img
+                          src={scanMatch.item.foto3x4}
+                          alt={scanMatch.item.nome}
+                          className="w-14 h-20 object-cover rounded-lg border-2 border-slate-300 shadow-sm shrink-0"
+                        />
+                      ) : (
+                        <div className="w-14 h-20 bg-slate-100 border border-slate-200 rounded-lg flex flex-col items-center justify-center text-slate-400 shrink-0">
+                          <User className="w-6 h-6" />
+                          <span className="text-[9px] uppercase mt-0.5">3x4</span>
+                        </div>
+                      )}
+                      <div className="text-sm text-slate-600 space-y-0.5">
+                        <p>
+                          {scanMatch.item.cargo} · {scanMatch.item.setor}
+                        </p>
+                        <p className="text-xs font-mono text-slate-500">
+                          {scanMatch.item.qrCode} · CPF {formatCpf(scanMatch.item.cpf)}
+                        </p>
+                        <p className="text-xs font-semibold pt-1">
+                          Situação atual:{' '}
+                          <span
+                            className={
+                              scanMatch.item.status === 'dentro'
+                                ? 'text-emerald-700'
+                                : 'text-slate-600'
+                            }
+                          >
+                            {scanMatch.item.status === 'dentro' ? 'No pátio' : 'Fora da unidade'}
+                          </span>
+                        </p>
+                      </div>
                     </div>
                     <button
                       type="button"
@@ -606,30 +621,43 @@ export function PorteiroConsole({
                       key={emp.id}
                       className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70"
                     >
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-semibold text-sm text-slate-900">{emp.nome}</span>
-                          <span className="font-mono text-xs text-slate-400">{emp.qrCode}</span>
-                        </div>
-                        <p className="text-xs text-slate-500 mt-0.5">
-                          {emp.cargo} · {emp.setor}
-                          <span className="mx-1.5">·</span>
-                          <span
-                            className={
-                              emp.status === 'dentro'
-                                ? 'font-semibold text-emerald-700'
-                                : 'text-slate-500'
-                            }
-                          >
-                            {emp.status === 'dentro' ? 'No pátio' : 'Fora'}
-                          </span>
-                          {emp.ultimoRegistroEm && (
-                            <span className="tabular-nums">
-                              {' '}
-                              (às {formatTime(emp.ultimoRegistroEm)})
+                      <div className="flex items-center gap-3">
+                        {emp.foto3x4 ? (
+                          <img
+                            src={emp.foto3x4}
+                            alt={emp.nome}
+                            className="w-12 h-16 object-cover rounded-lg border-2 border-slate-300 shadow-sm shrink-0"
+                          />
+                        ) : (
+                          <div className="w-12 h-16 bg-slate-100 border border-slate-200 rounded-lg flex items-center justify-center text-slate-400 text-[10px] font-semibold shrink-0">
+                            3x4
+                          </div>
+                        )}
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-semibold text-sm text-slate-900">{emp.nome}</span>
+                            <span className="font-mono text-xs text-slate-400">{emp.qrCode}</span>
+                          </div>
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            {emp.cargo} · {emp.setor}
+                            <span className="mx-1.5">·</span>
+                            <span
+                              className={
+                                emp.status === 'dentro'
+                                  ? 'font-semibold text-emerald-700'
+                                  : 'text-slate-500'
+                              }
+                            >
+                              {emp.status === 'dentro' ? 'No pátio' : 'Fora'}
                             </span>
-                          )}
-                        </p>
+                            {emp.ultimoRegistroEm && (
+                              <span className="tabular-nums">
+                                {' '}
+                                (às {formatTime(emp.ultimoRegistroEm)})
+                              </span>
+                            )}
+                          </p>
+                        </div>
                       </div>
 
                       <button

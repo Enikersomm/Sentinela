@@ -11,7 +11,7 @@ export default defineConfig(() => {
       react(),
       tailwindcss(),
       VitePWA({
-        registerType: 'autoUpdate',
+        registerType: 'prompt',
         includeAssets: [
           'favicon.png',
           'apple-touch-icon.png',
@@ -20,7 +20,7 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'Sentinela · Portaria Industrial & Frota',
+          name: 'Sentinela · Portaria',
           short_name: 'Sentinela',
           description:
             'Controle de acessos, frota e patrimônio com leitura de QR Code e auditoria em tempo real.',

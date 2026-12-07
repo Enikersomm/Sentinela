@@ -147,11 +147,13 @@ service cloud.firestore {
 
     function isValidEmployee(data) {
       return data.keys().hasAll(['qrCode', 'nome', 'cpf', 'matricula', 'cargo', 'setor', 'turno', 'status', 'ultimoRegistroEm', 'createdBy', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['qrCode', 'nome', 'cpf', 'matricula', 'cargo', 'setor', 'turno', 'status', 'ultimoRegistroEm', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['qrCode', 'nome', 'cpf', 'matricula', 'telefone', 'foto3x4', 'cargo', 'setor', 'turno', 'status', 'ultimoRegistroEm', 'createdBy', 'createdAt', 'updatedAt'])
         && data.qrCode is string && data.qrCode.size() >= 6 && data.qrCode.size() <= 20 && data.qrCode.matches('^FUNC-[0-9]{1,10}$')
         && data.nome is string && data.nome.size() >= 2 && data.nome.size() <= 100
         && data.cpf is string && data.cpf.size() == 11 && data.cpf.matches('^[0-9]{11}$')
         && data.matricula is string && data.matricula.size() >= 1 && data.matricula.size() <= 30
+        && (!('telefone' in data) || (data.telefone is string && data.telefone.size() <= 20))
+        && (!('foto3x4' in data) || (data.foto3x4 is string && data.foto3x4.size() <= 200000 && (data.foto3x4 == '' || data.foto3x4.matches('^data:image/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$'))))
         && data.cargo is string && data.cargo.size() >= 2 && data.cargo.size() <= 80
         && data.setor is string && data.setor.size() >= 2 && data.setor.size() <= 80
         && data.turno is string && data.turno.size() >= 2 && data.turno.size() <= 40
@@ -303,11 +305,11 @@ service cloud.firestore {
 
     // Operator Invites (PII isolated: admin or invited verified Google email owner)
     match /operator_invites/{inviteId} {
-      allow get: if hasVerifiedEmail() && isValidId(inviteId) && (
-        isAdmin() || resource.data.email == request.auth.token.email.lower()
+      allow get: if isSignedIn() && isValidId(inviteId) && (
+        isAdmin() || (hasVerifiedEmail() && resource.data.email == request.auth.token.email.lower())
       );
-      allow list: if hasVerifiedEmail() && (
-        isAdmin() || resource.data.email == request.auth.token.email.lower()
+      allow list: if isSignedIn() && (
+        isAdmin() || (hasVerifiedEmail() && resource.data.email == request.auth.token.email.lower())
       );
 
       allow create: if isSignedIn()
@@ -407,7 +409,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && isAuthorizedOperator()
         && (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'cpf', 'matricula', 'cargo', 'setor', 'turno', 'status', 'ultimoRegistroEm', 'updatedAt']))
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'cpf', 'matricula', 'telefone', 'foto3x4', 'cargo', 'setor', 'turno', 'status', 'ultimoRegistroEm', 'updatedAt']))
           ||
           (
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'ultimoRegistroEm', 'updatedAt'])

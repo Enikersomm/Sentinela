@@ -246,7 +246,7 @@ export function subscribeAppState(
   const current: AppStatePayload = {
     activeGuard: null,
     companyBranding: {
-      nome: 'Portaria Industrial & Frota',
+      nome: 'Portaria',
       logoBase64: '',
     },
     employees: [],
@@ -323,12 +323,12 @@ export function subscribeAppState(
         if (snap.exists()) {
           const d = snap.data();
           current.companyBranding = {
-            nome: String(d.nome || 'Portaria Industrial & Frota'),
+            nome: String(d.nome || 'Portaria'),
             logoBase64: String(d.logoBase64 || ''),
           };
         } else {
           current.companyBranding = {
-            nome: 'Portaria Industrial & Frota',
+            nome: 'Portaria',
             logoBase64: '',
           };
         }
@@ -351,6 +351,8 @@ export function subscribeAppState(
             nome: String(v.nome || ''),
             cpf: String(v.cpf || ''),
             matricula: String(v.matricula || ''),
+            telefone: typeof v.telefone === 'string' && v.telefone ? v.telefone : undefined,
+            foto3x4: typeof v.foto3x4 === 'string' && v.foto3x4 ? v.foto3x4 : undefined,
             cargo: String(v.cargo || ''),
             setor: String(v.setor || ''),
             turno: String(v.turno || ''),
@@ -647,6 +649,8 @@ export async function createEmployeeFs(
     nome: string;
     cpf: string;
     matricula: string;
+    telefone?: string;
+    foto3x4?: string;
     cargo: string;
     setor: string;
     turno: string;
@@ -664,6 +668,14 @@ export async function createEmployeeFs(
   const nome = cleanStr(input.nome, 100);
   const cpf = cleanCpf(input.cpf);
   const matriculaInput = cleanStr(input.matricula, 30);
+  const telefone = cleanStr(input.telefone || '', 20);
+  const foto3x4Raw = (input.foto3x4 || '').trim();
+  const foto3x4 =
+    foto3x4Raw &&
+    foto3x4Raw.length <= 200000 &&
+    /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(foto3x4Raw)
+      ? foto3x4Raw
+      : '';
   const cargo = cleanStr(input.cargo, 80);
   const setor = cleanStr(input.setor, 80);
   const turno = cleanStr(input.turno, 40) || '07:00 - 17:00';
@@ -741,6 +753,8 @@ export async function createEmployeeFs(
     nome,
     cpf,
     matricula,
+    ...(telefone ? { telefone } : {}),
+    ...(foto3x4 ? { foto3x4 } : {}),
     cargo,
     setor,
     turno,
@@ -802,6 +816,8 @@ export async function updateEmployeeFs(
     nome: string;
     cpf: string;
     matricula: string;
+    telefone?: string;
+    foto3x4?: string;
     cargo: string;
     setor: string;
     turno: string;
@@ -819,6 +835,14 @@ export async function updateEmployeeFs(
   const nome = cleanStr(input.nome, 100);
   const cpf = cleanCpf(input.cpf);
   const matriculaInput = cleanStr(input.matricula, 30);
+  const telefone = cleanStr(input.telefone || '', 20);
+  const foto3x4Raw = (input.foto3x4 ?? '').trim();
+  const foto3x4 =
+    foto3x4Raw &&
+    foto3x4Raw.length <= 200000 &&
+    /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(foto3x4Raw)
+      ? foto3x4Raw
+      : '';
   const cargo = cleanStr(input.cargo, 80);
   const setor = cleanStr(input.setor, 80);
   const turno = cleanStr(input.turno, 40) || '07:00 - 17:00';
@@ -889,6 +913,8 @@ export async function updateEmployeeFs(
     nome,
     cpf,
     matricula,
+    telefone,
+    foto3x4,
     cargo,
     setor,
     turno,

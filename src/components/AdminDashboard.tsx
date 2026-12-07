@@ -3,6 +3,7 @@ import type { ChangeEvent, FormEvent } from 'react';
 import {
   Activity,
   Building2,
+  Camera,
   Database,
   Download,
   HardHat,
@@ -18,6 +19,7 @@ import {
   Shield,
   Trash2,
   Truck,
+  User,
   UserCheck,
   UserPlus,
   Users,
@@ -134,6 +136,46 @@ async function compressLogoToDataUrl(file: File): Promise<string> {
   }
 }
 
+async function compressPhoto3x4ToDataUrl(file: File): Promise<string> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Não foi possível ler a foto selecionada.'));
+      el.src = objectUrl;
+    });
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 300;
+    canvas.height = 400;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Navegador sem suporte a processamento de imagem.');
+    }
+
+    const scale = Math.max(canvas.width / img.width, canvas.height / img.height);
+    const x = canvas.width / 2 - (img.width / 2) * scale;
+    const y = canvas.height / 2 - (img.height / 2) * scale;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, x, y, img.width * scale, img.height * scale);
+
+    const highQuality = canvas.toDataURL('image/jpeg', 0.85);
+    if (highQuality.length <= 180000) {
+      return highQuality;
+    }
+    const mediumQuality = canvas.toDataURL('image/jpeg', 0.7);
+    if (mediumQuality.length <= 180000) {
+      return mediumQuality;
+    }
+
+    throw new Error('A foto selecionada é muito pesada mesmo após compressão. Use outra imagem.');
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -183,7 +225,13 @@ function wrapCanvasText(
 }
 
 async function downloadBadgePng(
-  badge: { title: string; subtitle: string; code: string; details: string[] },
+  badge: {
+    title: string;
+    subtitle: string;
+    code: string;
+    details: string[];
+    photoBase64?: string;
+  },
   branding: { nome: string; logoBase64: string },
 ): Promise<void> {
   const width = 760;
@@ -206,6 +254,15 @@ async function downloadBadgePng(
     }
   }
 
+  let photoImg: HTMLImageElement | null = null;
+  if (badge.photoBase64) {
+    try {
+      photoImg = await loadImage(badge.photoBase64);
+    } catch {
+      photoImg = null;
+    }
+  }
+
   const qrDataUrl = await QRCode.toDataURL(badge.code, {
     width: 420,
     margin: 2,
@@ -221,11 +278,15 @@ async function downloadBadgePng(
   const detailLines = badge.details.flatMap((line) => wrapCanvasText(tempCtx, line, textMaxW));
 
   const headerBoxHeight = logoImg ? 156 : 74;
+  const photoBoxW = 150;
+  const photoBoxH = 200;
+  const photoSectionHeight = photoImg ? photoBoxH + 24 : 0;
   const qrBoxSize = 360;
   const cardHeight =
     36 + // top pad
     headerBoxHeight +
     28 +
+    photoSectionHeight +
     titleLines.length * 40 +
     8 +
     subtitleLines.length * 30 +
@@ -313,7 +374,35 @@ async function downloadBadgePng(
     );
   }
 
-  cursorY += headerBoxHeight + 32;
+  cursorY += headerBoxHeight + 28;
+
+  // Optional 3x4 Portrait Photo
+  if (photoImg) {
+    const photoX = width / 2 - photoBoxW / 2;
+    drawRoundedRect(ctx, photoX - 4, cursorY - 4, photoBoxW + 8, photoBoxH + 8, 14);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.stroke();
+
+    ctx.save();
+    drawRoundedRect(ctx, photoX, cursorY, photoBoxW, photoBoxH, 10);
+    ctx.clip();
+    const scale = Math.max(photoBoxW / photoImg.width, photoBoxH / photoImg.height);
+    const drawW = photoImg.width * scale;
+    const drawH = photoImg.height * scale;
+    ctx.drawImage(
+      photoImg,
+      photoX + (photoBoxW - drawW) / 2,
+      cursorY + (photoBoxH - drawH) / 2,
+      drawW,
+      drawH,
+    );
+    ctx.restore();
+
+    cursorY += photoBoxH + 24;
+  }
 
   // Title
   ctx.fillStyle = '#0f172a';
@@ -441,6 +530,8 @@ export function AdminDashboard({
     nome: '',
     cpf: '',
     matricula: '',
+    telefone: '',
+    foto3x4: '',
     cargo: '',
     setor: '',
     turno: '07:00 - 17:00',
@@ -457,6 +548,8 @@ export function AdminDashboard({
     nome: '',
     cpf: '',
     matricula: '',
+    telefone: '',
+    foto3x4: '',
     cargo: '',
     setor: '',
     turno: '07:00 - 17:00',
@@ -473,6 +566,8 @@ export function AdminDashboard({
     subtitle: string;
     code: string;
     details: string[];
+    isEmployee?: boolean;
+    photoBase64?: string;
   } | null>(null);
   const [downloadingBadgePng, setDownloadingBadgePng] = useState(false);
 
@@ -721,6 +816,31 @@ export function AdminDashboard({
     }
   }
 
+  async function handleEmpPhotoChange(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const dataUrl = await compressPhoto3x4ToDataUrl(file);
+      setEmpForm((prev) => ({ ...prev, foto3x4: dataUrl }));
+      notify('ok', 'Foto 3x4 processada e pronta para o crachá.');
+    } catch (err) {
+      handleActionError(err, 'Erro ao processar foto 3x4.');
+    }
+  }
+
+  async function handleEditEmpPhotoChange(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const dataUrl = await compressPhoto3x4ToDataUrl(file);
+      setEditEmpForm((prev) => ({ ...prev, foto3x4: dataUrl }));
+    } catch (err) {
+      handleActionError(err, 'Erro ao processar foto 3x4.');
+    }
+  }
+
   async function handleCreateEmployee(e: FormEvent) {
     e.preventDefault();
     setSubmitting(true);
@@ -744,7 +864,16 @@ export function AdminDashboard({
             }
           : undefined
       );
-      setEmpForm({ nome: '', cpf: '', matricula: '', cargo: '', setor: '', turno: '07:00 - 17:00' });
+      setEmpForm({
+        nome: '',
+        cpf: '',
+        matricula: '',
+        telefone: '',
+        foto3x4: '',
+        cargo: '',
+        setor: '',
+        turno: '07:00 - 17:00',
+      });
       setEmpAccessForm({ enabled: true, email: '', senha: '', role: 'porteiro' });
       setCustomCargoMode(false);
       notify(
@@ -767,6 +896,8 @@ export function AdminDashboard({
       nome: emp.nome,
       cpf: emp.cpf,
       matricula: emp.matricula,
+      telefone: emp.telefone || '',
+      foto3x4: emp.foto3x4 || '',
       cargo: emp.cargo,
       setor: emp.setor,
       turno: emp.turno || '07:00 - 17:00',
@@ -1070,7 +1201,7 @@ export function AdminDashboard({
           <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
             <Shield className="w-5 h-5 text-blue-400 shrink-0" />
             <span className="font-display font-bold text-base tracking-tight text-white whitespace-nowrap">
-              Portaria Industrial
+              Portaria
             </span>
           </div>
 
@@ -1521,6 +1652,14 @@ export function AdminDashboard({
                     )}
                   </div>
                   <input
+                    type="tel"
+                    maxLength={20}
+                    placeholder="WhatsApp (DDD + Número, opcional)"
+                    value={empForm.telefone}
+                    onChange={(e) => setEmpForm({ ...empForm, telefone: e.target.value })}
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  <input
                     type="text"
                     required
                     placeholder="Setor / Obra"
@@ -1528,18 +1667,46 @@ export function AdminDashboard({
                     onChange={(e) => setEmpForm({ ...empForm, setor: e.target.value })}
                     className="px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      placeholder="Turno"
-                      value={empForm.turno}
-                      onChange={(e) => setEmpForm({ ...empForm, turno: e.target.value })}
-                      className="flex-1 min-w-0 px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-                    />
+                  <input
+                    type="text"
+                    placeholder="Turno"
+                    value={empForm.turno}
+                    onChange={(e) => setEmpForm({ ...empForm, turno: e.target.value })}
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  <div className="flex items-center gap-2 sm:col-span-2 lg:col-span-3">
+                    <label className="cursor-pointer bg-slate-50 hover:bg-slate-100 border border-slate-300 text-slate-700 px-3 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-2">
+                      {empForm.foto3x4 ? (
+                        <img
+                          src={empForm.foto3x4}
+                          alt="Prévia 3x4"
+                          className="w-6 h-8 object-cover rounded border border-slate-300 shrink-0"
+                        />
+                      ) : (
+                        <Camera className="w-4 h-4 text-blue-600 shrink-0" />
+                      )}
+                      <span>{empForm.foto3x4 ? 'Foto 3x4 OK ✓' : 'Foto 3x4'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => void handleEmpPhotoChange(e)}
+                        className="hidden"
+                      />
+                    </label>
+                    {empForm.foto3x4 && (
+                      <button
+                        type="button"
+                        onClick={() => setEmpForm({ ...empForm, foto3x4: '' })}
+                        title="Remover foto 3x4"
+                        className="px-2.5 py-2 text-xs text-slate-500 hover:text-red-600 border border-slate-200 rounded-lg cursor-pointer"
+                      >
+                        Remover foto
+                      </button>
+                    )}
                     <button
                       type="submit"
                       disabled={submitting}
-                      className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-lg flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                      className="ml-auto px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-lg flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       <Plus className="w-4 h-4" />
                       <span>Cadastrar</span>
@@ -1650,9 +1817,29 @@ export function AdminDashboard({
                             {emp.qrCode}
                           </td>
                           <td className="py-2.5 px-4">
-                            <div className="font-medium text-slate-900">{emp.nome}</div>
-                            <div className="text-xs text-slate-500 font-mono tabular-nums">
-                              CPF {formatCpf(emp.cpf)} · {emp.matricula}
+                            <div className="flex items-center gap-3">
+                              {emp.foto3x4 ? (
+                                <img
+                                  src={emp.foto3x4}
+                                  alt={emp.nome}
+                                  className="w-12 h-16 object-cover rounded-lg border border-slate-300 shadow-sm shrink-0"
+                                />
+                              ) : (
+                                <div className="w-12 h-16 bg-slate-100 border border-slate-200 rounded-lg flex items-center justify-center text-slate-400 text-[10px] font-semibold shrink-0">
+                                  3x4
+                                </div>
+                              )}
+                              <div>
+                                <div className="font-medium text-slate-900">{emp.nome}</div>
+                                <div className="text-xs text-slate-500 font-mono tabular-nums">
+                                  CPF {formatCpf(emp.cpf)} · {emp.matricula}
+                                </div>
+                                {emp.telefone && (
+                                  <div className="text-xs text-slate-500">
+                                    WhatsApp: {emp.telefone}
+                                  </div>
+                                )}
+                              </div>
                             </div>
                           </td>
                           <td className="py-2.5 px-4 text-xs text-slate-600">
@@ -1694,18 +1881,24 @@ export function AdminDashboard({
                             <div className="inline-flex items-center gap-1.5">
                               <button
                                 type="button"
-                                onClick={() =>
+                                onClick={() => {
+                                  const details = [
+                                    `Matrícula: ${emp.matricula}`,
+                                    `CPF: ${formatCpf(emp.cpf)}`,
+                                    `Turno: ${emp.turno}`,
+                                  ];
+                                  if (emp.telefone) {
+                                    details.push(`WhatsApp: ${emp.telefone}`);
+                                  }
                                   setBadgeModal({
                                     title: emp.nome,
                                     subtitle: `${emp.cargo} · ${emp.setor}`,
                                     code: emp.qrCode,
-                                    details: [
-                                      `Matrícula: ${emp.matricula}`,
-                                      `CPF: ${formatCpf(emp.cpf)}`,
-                                      `Turno: ${emp.turno}`,
-                                    ],
-                                  })
-                                }
+                                    details,
+                                    isEmployee: true,
+                                    photoBase64: emp.foto3x4 || '',
+                                  });
+                                }}
                                 className="px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50 border border-slate-200 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
                               >
                                 <QrCode className="w-3.5 h-3.5" />
@@ -2742,6 +2935,22 @@ export function AdminDashboard({
                   {state.companyBranding.nome || 'IDENTIFICAÇÃO FUNCIONAL'}
                 </span>
               </div>
+              {badgeModal.isEmployee && (
+                <div className="w-24 h-32 mx-auto rounded-lg bg-slate-800 border-2 border-white shadow-md overflow-hidden flex items-center justify-center relative mb-3">
+                  {badgeModal.photoBase64 ? (
+                    <img
+                      src={badgeModal.photoBase64}
+                      alt="Foto 3x4"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex flex-col items-center text-slate-400">
+                      <User className="w-10 h-10" />
+                      <span className="text-[9px] uppercase mt-1">Foto 3x4</span>
+                    </div>
+                  )}
+                </div>
+              )}
               <h4 className="text-base font-bold text-slate-900">{badgeModal.title}</h4>
               <p className="text-xs text-slate-600 mb-4">{badgeModal.subtitle}</p>
               <QrCodeImage value={badgeModal.code} size={180} />
@@ -2811,6 +3020,44 @@ export function AdminDashboard({
             </div>
 
             <form onSubmit={handleUpdateEmployee} className="space-y-3">
+              <div className="flex items-center gap-4 p-3 rounded-lg bg-slate-50 border border-slate-200">
+                <div className="w-16 h-[85px] rounded-lg bg-slate-200 border border-slate-300 overflow-hidden flex items-center justify-center shrink-0">
+                  {editEmpForm.foto3x4 ? (
+                    <img
+                      src={editEmpForm.foto3x4}
+                      alt="Foto 3x4"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <span className="text-[10px] font-semibold text-slate-500">3x4</span>
+                  )}
+                </div>
+                <div className="space-y-1.5 min-w-0">
+                  <p className="text-xs font-semibold text-slate-800">Foto 3x4 do Crachá</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="cursor-pointer bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 px-2.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5">
+                      <Camera className="w-3.5 h-3.5 text-blue-600" />
+                      <span>{editEmpForm.foto3x4 ? 'Trocar foto 3x4' : 'Adicionar Foto 3x4'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => void handleEditEmpPhotoChange(e)}
+                        className="hidden"
+                      />
+                    </label>
+                    {editEmpForm.foto3x4 && (
+                      <button
+                        type="button"
+                        onClick={() => setEditEmpForm({ ...editEmpForm, foto3x4: '' })}
+                        className="px-2.5 py-1.5 text-xs text-red-600 hover:bg-red-50 border border-red-200 rounded-lg cursor-pointer"
+                      >
+                        Remover
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
               <div>
                 <label className="block text-xs font-medium text-slate-600 mb-1">
                   Nome completo
@@ -2824,7 +3071,7 @@ export function AdminDashboard({
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-600 mb-1">
                     CPF (11 números)
@@ -2855,6 +3102,21 @@ export function AdminDashboard({
                       setEditEmpForm({ ...editEmpForm, matricula: e.target.value })
                     }
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    WhatsApp
+                  </label>
+                  <input
+                    type="tel"
+                    maxLength={20}
+                    placeholder="(DDD) 99999-9999"
+                    value={editEmpForm.telefone}
+                    onChange={(e) =>
+                      setEditEmpForm({ ...editEmpForm, telefone: e.target.value })
+                    }
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
                 </div>
               </div>

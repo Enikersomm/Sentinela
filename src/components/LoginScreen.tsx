@@ -73,6 +73,11 @@ export function LoginScreen({
         setError('Login cancelado. Selecione sua conta Google para continuar.');
       } else if (code === 'auth/popup-blocked') {
         setError('O navegador bloqueou a janela de login. Permita pop-ups para este site.');
+      } else if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : '';
+        setError(
+          `Domínio não autorizado no Login Google (${host}). Adicione este domínio em Firebase Console > Authentication > Settings > Authorized domains ou entre com E-mail/CPF e senha.`
+        );
       } else {
         setError(
           err instanceof Error

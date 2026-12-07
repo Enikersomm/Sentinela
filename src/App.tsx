@@ -17,6 +17,7 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { ErrorBoundary } from './components/ErrorBoundary';
 
 const LOGIN_MODE_KEY = 'sentinela_login_mode';
+const SPLASH_SHOWN_KEY = 'sentinela_splash_shown';
 
 function getInitialLoginMode(): LoginMode {
   try {
@@ -27,8 +28,20 @@ function getInitialLoginMode(): LoginMode {
   }
 }
 
+function shouldShowInitialSplash(): boolean {
+  try {
+    if (window.sessionStorage.getItem(SPLASH_SHOWN_KEY) === '1') {
+      return false;
+    }
+    window.sessionStorage.setItem(SPLASH_SHOWN_KEY, '1');
+    return true;
+  } catch {
+    return true;
+  }
+}
+
 function AppContent() {
-  const [showSplash, setShowSplash] = useState(true);
+  const [showSplash, setShowSplash] = useState<boolean>(shouldShowInitialSplash);
   const [loginMode, setLoginMode] = useState<LoginMode>(getInitialLoginMode);
   const [authReady, setAuthReady] = useState(false);
   const [authLoading, setAuthLoading] = useState(true);

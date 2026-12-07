@@ -47,6 +47,8 @@ export interface Employee {
   nome: string;
   cpf: string;
   matricula: string;
+  telefone?: string;
+  foto3x4?: string;
   cargo: string;
   setor: string;
   turno: string;
