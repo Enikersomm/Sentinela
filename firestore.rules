@@ -128,6 +128,16 @@ service cloud.firestore {
         && data.seededAt is timestamp;
     }
 
+    function isValidCompanyBranding(data) {
+      return data.keys().hasAll(['nome', 'logoBase64', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['nome', 'logoBase64', 'updatedBy', 'updatedAt'])
+        && data.nome is string && data.nome.size() >= 2 && data.nome.size() <= 100
+        && data.logoBase64 is string && data.logoBase64.size() <= 200000
+        && (data.logoBase64 == '' || data.logoBase64.matches('^data:image/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$'))
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
     function isValidEmployee(data) {
       return data.keys().hasAll(['qrCode', 'nome', 'cpf', 'matricula', 'cargo', 'setor', 'turno', 'status', 'ultimoRegistroEm', 'createdBy', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['qrCode', 'nome', 'cpf', 'matricula', 'cargo', 'setor', 'turno', 'status', 'ultimoRegistroEm', 'createdBy', 'createdAt', 'updatedAt'])
@@ -313,9 +323,9 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(inviteId) && isAdmin();
     }
 
-    // System Singletons (guarita shift & seed sentinel)
+    // System Singletons (guarita shift, seed sentinel, & company branding)
     match /system/{docId} {
-      allow get: if isSignedIn() && (docId == 'guarita' || docId == 'seed_status') && isAuthorizedOperator();
+      allow get: if isSignedIn() && (docId == 'guarita' || docId == 'seed_status' || docId == 'empresa') && isAuthorizedOperator();
       allow list: if false;
 
       allow create: if isSignedIn() && (
@@ -331,21 +341,37 @@ service cloud.firestore {
           && incoming().seededBy == request.auth.uid
           && incoming().seededAt == request.time
           && isAdmin()
+        ) || (
+          docId == 'empresa'
+          && isValidCompanyBranding(incoming())
+          && incoming().updatedBy == request.auth.uid
+          && incoming().updatedAt == request.time
+          && isAdmin()
         )
       );
 
-      allow update: if isSignedIn()
-        && docId == 'guarita'
-        && isValidGuardhouseState(incoming())
-        && incoming().updatedBy == request.auth.uid
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['ativo', 'operatorId', 'nome', 'cpf', 'turnoInicio', 'updatedBy', 'updatedAt'])
-        && isAuthorizedOperator()
-        && (
-          isAdmin()
-          || (incoming().ativo == true && incoming().operatorId == request.auth.uid && incoming().turnoInicio == request.time)
-          || (incoming().ativo == false && existing().operatorId == request.auth.uid && incoming().operatorId == '' && incoming().nome == '' && incoming().cpf == '' && incoming().turnoInicio == null)
-        );
+      allow update: if isSignedIn() && (
+        (
+          docId == 'guarita'
+          && isValidGuardhouseState(incoming())
+          && incoming().updatedBy == request.auth.uid
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['ativo', 'operatorId', 'nome', 'cpf', 'turnoInicio', 'updatedBy', 'updatedAt'])
+          && isAuthorizedOperator()
+          && (
+            isAdmin()
+            || (incoming().ativo == true && incoming().operatorId == request.auth.uid && incoming().turnoInicio == request.time)
+            || (incoming().ativo == false && existing().operatorId == request.auth.uid && incoming().operatorId == '' && incoming().nome == '' && incoming().cpf == '' && incoming().turnoInicio == null)
+          )
+        ) || (
+          docId == 'empresa'
+          && isValidCompanyBranding(incoming())
+          && incoming().updatedBy == request.auth.uid
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'logoBase64', 'updatedBy', 'updatedAt'])
+          && isAdmin()
+        )
+      );
 
       allow delete: if false;
     }

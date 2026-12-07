@@ -2,7 +2,11 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import { Camera, CameraOff, ImagePlus, QrCode, RefreshCw, Search } from 'lucide-react';
 import { Html5Qrcode } from 'html5-qrcode';
-import type { CameraDevice } from 'html5-qrcode';
+
+interface CameraOption {
+  id: string;
+  label: string;
+}
 
 interface QrScannerPanelProps {
   onCodeDetected: (code: string) => void;
@@ -56,6 +60,33 @@ function isPermissionError(err: unknown): boolean {
   );
 }
 
+async function waitForVisibleWidth(elementId: string): Promise<void> {
+  for (let i = 0; i < 8; i += 1) {
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => resolve());
+    });
+    const el = document.getElementById(elementId);
+    if (el && el.clientWidth > 50) {
+      return;
+    }
+  }
+}
+
+async function listVideoInputsWithoutOpeningStream(): Promise<CameraOption[]> {
+  if (!navigator.mediaDevices?.enumerateDevices) return [];
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    return devices
+      .filter((d) => d.kind === 'videoinput' && Boolean(d.deviceId))
+      .map((d, idx) => ({
+        id: d.deviceId,
+        label: d.label || `Câmera ${idx + 1}`,
+      }));
+  } catch {
+    return [];
+  }
+}
+
 export function QrScannerPanel({ onCodeDetected, loading = false }: QrScannerPanelProps) {
   const rawId = useId();
   const containerId = `qr-reader-${rawId.replace(/:/g, '')}`;
@@ -63,11 +94,16 @@ export function QrScannerPanel({ onCodeDetected, loading = false }: QrScannerPan
   const scannerRef = useRef<Html5Qrcode | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const startAttemptRef = useRef(0);
+  const onCodeDetectedRef = useRef(onCodeDetected);
+
+  useEffect(() => {
+    onCodeDetectedRef.current = onCodeDetected;
+  }, [onCodeDetected]);
 
   const [cameraVisible, setCameraVisible] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraStarting, setCameraStarting] = useState(false);
-  const [availableCameras, setAvailableCameras] = useState<CameraDevice[]>([]);
+  const [availableCameras, setAvailableCameras] = useState<CameraOption[]>([]);
   const [activeCameraIndex, setActiveCameraIndex] = useState(0);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [manualCode, setManualCode] = useState('');
@@ -97,16 +133,52 @@ export function QrScannerPanel({ onCodeDetected, loading = false }: QrScannerPan
       fps: 10,
       qrbox: (viewfinderWidth: number, viewfinderHeight: number) => {
         const minEdge = Math.min(viewfinderWidth, viewfinderHeight);
-        const size = Math.max(120, Math.min(250, Math.floor(minEdge * 0.72)));
+        if (minEdge < 120) {
+          const small = Math.max(70, Math.floor(minEdge * 0.8));
+          return { width: small, height: small };
+        }
+        const size = Math.min(250, Math.floor(minEdge * 0.72));
         return { width: size, height: size };
       },
     };
   }
 
+  function hardenVideoSurface(attemptId: number) {
+    const container = document.getElementById(containerId);
+    const video = container?.querySelector('video');
+    if (!video) return;
+
+    video.setAttribute('playsinline', 'true');
+    video.setAttribute('webkit-playsinline', 'true');
+    video.setAttribute('autoplay', 'true');
+    video.muted = true;
+    video.playsInline = true;
+    video.style.width = '100%';
+    video.style.height = 'auto';
+    video.style.objectFit = 'cover';
+
+    if (video.paused) {
+      void video.play().catch(() => {});
+    }
+
+    const stream = video.srcObject as MediaStream | null;
+    const videoTrack = stream?.getVideoTracks()?.[0];
+    if (videoTrack) {
+      videoTrack.onended = () => {
+        if (startAttemptRef.current === attemptId) {
+          void stopScanner();
+          setCameraError(
+            'A câmera foi encerrada pelo sistema. Toque em "Ler QR com Câmera" para abrir novamente.'
+          );
+        }
+      };
+    }
+  }
+
   async function startWithTarget(target: string | MediaTrackConstraints, attemptId: number) {
     const html5Qr = new Html5Qrcode(containerId, {
       verbose: false,
-      useBarCodeDetectorIfSupported: true,
+      useBarCodeDetectorIfSupported: false,
     });
     scannerRef.current = html5Qr;
 
@@ -115,7 +187,7 @@ export function QrScannerPanel({ onCodeDetected, loading = false }: QrScannerPan
         target,
         createScanConfig(),
         (decodedText) => {
-          onCodeDetected(decodedText.trim());
+          onCodeDetectedRef.current(decodedText.trim());
           void stopScanner();
         },
         () => {
@@ -147,6 +219,8 @@ export function QrScannerPanel({ onCodeDetected, loading = false }: QrScannerPan
       }
       throw new Error('CANCELLED');
     }
+
+    hardenVideoSurface(attemptId);
   }
 
   async function startScanner(forcedCameraIndex?: number) {
@@ -168,11 +242,9 @@ export function QrScannerPanel({ onCodeDetected, loading = false }: QrScannerPan
     setCameraStarting(true);
 
     try {
-      // CRITICAL: Render the scanner container visibly BEFORE html5-qrcode measures clientWidth
+      // Render the scanner container visibly and wait until it has real width before Html5Qrcode.start
       setCameraVisible(true);
-      await new Promise<void>((resolve) => {
-        requestAnimationFrame(() => resolve());
-      });
+      await waitForVisibleWidth(containerId);
       if (startAttemptRef.current !== attemptId) return;
 
       if (typeof forcedCameraIndex === 'number' && availableCameras[forcedCameraIndex]) {
@@ -182,23 +254,21 @@ export function QrScannerPanel({ onCodeDetected, loading = false }: QrScannerPan
         return;
       }
 
-      // Try rear camera constraint first (fastest on Android/iOS)
+      // Primary: Rear camera via MediaTrackConstraints
       try {
         await startWithTarget({ facingMode: 'environment' }, attemptId);
         setCameraActive(true);
 
-        // Fetch camera list in background so "Trocar Câmera" works if multiple lenses exist
-        Html5Qrcode.getCameras()
-          .then((cams) => {
-            if (cams.length > 0) {
-              setAvailableCameras(cams);
-              const rearIdx = cams.findIndex((c) =>
-                /back|rear|traseira|environment/i.test(c.label)
-              );
-              setActiveCameraIndex(rearIdx >= 0 ? rearIdx : cams.length - 1);
-            }
-          })
-          .catch(() => {});
+        // Enumerate devices WITHOUT opening a second getUserMedia stream
+        void listVideoInputsWithoutOpeningStream().then((cams) => {
+          if (startAttemptRef.current === attemptId && cams.length > 0) {
+            setAvailableCameras(cams);
+            const rearIdx = cams.findIndex((c) =>
+              /back|rear|traseira|environment/i.test(c.label)
+            );
+            setActiveCameraIndex(rearIdx >= 0 ? rearIdx : cams.length - 1);
+          }
+        });
         return;
       } catch (primaryErr) {
         if (startAttemptRef.current !== attemptId) return;
@@ -207,18 +277,22 @@ export function QrScannerPanel({ onCodeDetected, loading = false }: QrScannerPan
         }
       }
 
-      // Fallback 1: Enumerate cameras explicitly and pick rear or first available
+      // Fallback 1: Explicitly enumerate cameras (only when no stream is active)
       try {
         const cams = await Html5Qrcode.getCameras();
         if (startAttemptRef.current !== attemptId) return;
-        setAvailableCameras(cams);
-        if (cams.length > 0) {
-          const rearIdx = cams.findIndex((c) =>
+        const mapped: CameraOption[] = cams.map((c, idx) => ({
+          id: c.id,
+          label: c.label || `Câmera ${idx + 1}`,
+        }));
+        setAvailableCameras(mapped);
+        if (mapped.length > 0) {
+          const rearIdx = mapped.findIndex((c) =>
             /back|rear|traseira|environment/i.test(c.label)
           );
-          const chosenIdx = rearIdx >= 0 ? rearIdx : cams.length - 1;
+          const chosenIdx = rearIdx >= 0 ? rearIdx : mapped.length - 1;
           setActiveCameraIndex(chosenIdx);
-          await startWithTarget(cams[chosenIdx].id, attemptId);
+          await startWithTarget(mapped[chosenIdx].id, attemptId);
           setCameraActive(true);
           return;
         }
@@ -262,11 +336,11 @@ export function QrScannerPanel({ onCodeDetected, loading = false }: QrScannerPan
       await stopScanner();
       const fileScanner = new Html5Qrcode(fileScanContainerId, {
         verbose: false,
-        useBarCodeDetectorIfSupported: true,
+        useBarCodeDetectorIfSupported: false,
       });
       try {
         const decoded = await fileScanner.scanFile(file, false);
-        onCodeDetected(decoded.trim());
+        onCodeDetectedRef.current(decoded.trim());
       } finally {
         try {
           fileScanner.clear();
@@ -285,6 +359,7 @@ export function QrScannerPanel({ onCodeDetected, loading = false }: QrScannerPan
 
   useEffect(() => {
     return () => {
+      startAttemptRef.current += 1;
       const instance = scannerRef.current;
       scannerRef.current = null;
       if (instance) {
@@ -423,24 +498,6 @@ export function QrScannerPanel({ onCodeDetected, loading = false }: QrScannerPan
           <span>{loading ? 'Buscando...' : 'Identificar Código'}</span>
         </button>
       </form>
-
-      {/* Quick Test Codes */}
-      <div className="flex flex-wrap items-center gap-2 pt-1 text-xs text-slate-500">
-        <span>Simular leitura:</span>
-        {['FUNC-1003', 'MAQ-2002', 'VIS-4001', 'PEC-3001'].map((sample) => (
-          <button
-            key={sample}
-            type="button"
-            onClick={() => {
-              setManualCode(sample);
-              onCodeDetected(sample);
-            }}
-            className="px-2.5 py-1 rounded-md border border-slate-200 hover:bg-slate-100 font-mono text-slate-700 transition-colors cursor-pointer"
-          >
-            {sample}
-          </button>
-        ))}
-      </div>
     </div>
   );
 }

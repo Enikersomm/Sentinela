@@ -36,6 +36,11 @@ export interface ActiveGuardInfo {
   turnoInicio: string;
 }
 
+export interface CompanyBranding {
+  nome: string;
+  logoBase64: string;
+}
+
 export interface Employee {
   id: string;
   qrCode: string;
@@ -112,6 +117,7 @@ export interface AuditLog {
 
 export interface AppStatePayload {
   activeGuard: ActiveGuardInfo | null;
+  companyBranding: CompanyBranding;
   employees: Employee[];
   machines: Machine[];
   parts: PartRelease[];

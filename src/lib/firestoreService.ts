@@ -244,6 +244,10 @@ export function subscribeAppState(
 ): () => void {
   const current: AppStatePayload = {
     activeGuard: null,
+    companyBranding: {
+      nome: 'Portaria Industrial & Frota',
+      logoBase64: '',
+    },
     employees: [],
     machines: [],
     parts: [],
@@ -307,6 +311,29 @@ export function subscribeAppState(
         emit();
       },
       (err) => handleSubError(err, OperationType.GET, 'system/seed_status')
+    )
+  );
+
+  // 2b. system/empresa
+  unsubscribers.push(
+    onSnapshot(
+      doc(db, 'system', 'empresa'),
+      (snap) => {
+        if (snap.exists()) {
+          const d = snap.data();
+          current.companyBranding = {
+            nome: String(d.nome || 'Portaria Industrial & Frota'),
+            logoBase64: String(d.logoBase64 || ''),
+          };
+        } else {
+          current.companyBranding = {
+            nome: 'Portaria Industrial & Frota',
+            logoBase64: '',
+          };
+        }
+        emit();
+      },
+      (err) => handleSubError(err, OperationType.GET, 'system/empresa')
     )
   );
 
@@ -565,6 +592,49 @@ export async function toggleGuardShiftFs(
     return !isCurrentlyOnShift;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'system/guarita');
+  }
+}
+
+export async function saveCompanyBrandingFs(
+  user: AuthUser,
+  input: { nome: string; logoBase64: string }
+): Promise<void> {
+  const nome = cleanStr(input.nome, 100) || 'EMPRESA CONVENIADA';
+  const logoBase64 = typeof input.logoBase64 === 'string' ? input.logoBase64.trim() : '';
+
+  if (nome.length < 2) {
+    throw new Error('Informe o nome da empresa (mínimo 2 caracteres).');
+  }
+  if (logoBase64.length > 200000) {
+    throw new Error('A imagem da logo ficou muito grande. Escolha uma imagem menor.');
+  }
+  if (
+    logoBase64 !== '' &&
+    !/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(logoBase64)
+  ) {
+    throw new Error('Formato de imagem inválido. Envie PNG, JPG, WEBP ou GIF.');
+  }
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'system', 'empresa'), {
+    nome,
+    logoBase64,
+    updatedBy: user.id,
+    updatedAt: serverTimestamp(),
+  });
+  addAuditEntryToBatch(
+    batch,
+    'guarita',
+    'Identidade da Empresa Atualizada',
+    nome,
+    logoBase64 ? 'Nome e logo da empresa atualizados para os crachás' : 'Nome da empresa atualizado',
+    user
+  );
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'system/empresa');
   }
 }
 

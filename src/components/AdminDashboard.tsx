@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react';
-import type { FormEvent } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import type { ChangeEvent, FormEvent } from 'react';
 import {
   Activity,
+  Building2,
   Database,
   Download,
   HardHat,
@@ -43,12 +44,14 @@ import {
   deleteEmployeeFs,
   deleteMachineFs,
   deleteOperatorInviteFs,
+  saveCompanyBrandingFs,
   seedDemoDataFs,
   toggleOperatorActiveFs,
   updateEmployeeFs,
 } from '../lib/firestoreService';
 import { formatCpf, formatDateTime, formatTime } from '../lib/format';
 import { getSystemRoleForCargo, LISTA_PROFISSOES, MARCAS_FROTA } from '../constants/catalogs';
+import QRCode from 'qrcode';
 import { QrCodeImage } from './QrCodeImage';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -77,6 +80,320 @@ function isStructuredFirestoreError(err: unknown): boolean {
   }
 }
 
+async function compressLogoToDataUrl(file: File): Promise<string> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Não foi possível ler a imagem selecionada.'));
+      el.src = objectUrl;
+    });
+
+    const maxW = 360;
+    const maxH = 160;
+    const scale = Math.min(1, maxW / img.width, maxH / img.height);
+    const width = Math.max(1, Math.round(img.width * scale));
+    const height = Math.max(1, Math.round(img.height * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Navegador sem suporte a processamento de imagem.');
+    }
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const pngDataUrl = canvas.toDataURL('image/png');
+    if (pngDataUrl.length <= 160000) {
+      return pngDataUrl;
+    }
+
+    const webpDataUrl = canvas.toDataURL('image/webp', 0.86);
+    if (webpDataUrl.length <= 160000) {
+      return webpDataUrl;
+    }
+
+    const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.82);
+    if (jpegDataUrl.length <= 160000) {
+      return jpegDataUrl;
+    }
+
+    throw new Error('A logo selecionada é muito pesada mesmo após compressão. Use outra imagem.');
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Falha ao carregar imagem para o crachá.'));
+    img.src = src;
+  });
+}
+
+function drawRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function wrapCanvasText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+): string[] {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+  const lines: string[] = [];
+  let current = words[0];
+  for (let i = 1; i < words.length; i += 1) {
+    const next = `${current} ${words[i]}`;
+    if (ctx.measureText(next).width <= maxWidth) {
+      current = next;
+    } else {
+      lines.push(current);
+      current = words[i];
+    }
+  }
+  lines.push(current);
+  return lines;
+}
+
+async function downloadBadgePng(
+  badge: { title: string; subtitle: string; code: string; details: string[] },
+  branding: { nome: string; logoBase64: string },
+): Promise<void> {
+  const width = 760;
+  const padOuter = 36;
+  const cardWidth = width - padOuter * 2;
+  const textMaxW = cardWidth - 88;
+
+  const tempCanvas = document.createElement('canvas');
+  const tempCtx = tempCanvas.getContext('2d');
+  if (!tempCtx) {
+    throw new Error('Navegador sem suporte a geração de imagem PNG.');
+  }
+
+  let logoImg: HTMLImageElement | null = null;
+  if (branding.logoBase64) {
+    try {
+      logoImg = await loadImage(branding.logoBase64);
+    } catch {
+      logoImg = null;
+    }
+  }
+
+  const qrDataUrl = await QRCode.toDataURL(badge.code, {
+    width: 420,
+    margin: 2,
+    color: { dark: '#0f172a', light: '#ffffff' },
+  });
+  const qrImg = await loadImage(qrDataUrl);
+
+  tempCtx.font = '800 32px Inter, system-ui, -apple-system, sans-serif';
+  const titleLines = wrapCanvasText(tempCtx, badge.title, textMaxW);
+  tempCtx.font = '500 22px Inter, system-ui, -apple-system, sans-serif';
+  const subtitleLines = wrapCanvasText(tempCtx, badge.subtitle, textMaxW);
+  tempCtx.font = '500 20px Inter, system-ui, -apple-system, sans-serif';
+  const detailLines = badge.details.flatMap((line) => wrapCanvasText(tempCtx, line, textMaxW));
+
+  const headerBoxHeight = logoImg ? 156 : 74;
+  const qrBoxSize = 360;
+  const cardHeight =
+    36 + // top pad
+    headerBoxHeight +
+    28 +
+    titleLines.length * 40 +
+    8 +
+    subtitleLines.length * 30 +
+    24 +
+    qrBoxSize +
+    24 +
+    34 + // code
+    24 +
+    1 + // divider
+    24 +
+    detailLines.length * 30 +
+    36 + // footer
+    28;
+
+  const height = cardHeight + padOuter * 2;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Navegador sem suporte a geração de imagem PNG.');
+  }
+
+  // Outer backdrop
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(0, 0, width, height);
+
+  // Subtle top accent bar inside outer frame
+  ctx.fillStyle = '#2563eb';
+  ctx.fillRect(0, 0, width, 10);
+
+  // Main white badge card
+  drawRoundedRect(ctx, padOuter, padOuter, cardWidth, cardHeight, 24);
+  ctx.fillStyle = '#f8fafc';
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.stroke();
+
+  let cursorY = padOuter + 32;
+
+  // Client company branding header box
+  const headerX = padOuter + 32;
+  const headerW = cardWidth - 64;
+  drawRoundedRect(ctx, headerX, cursorY, headerW, headerBoxHeight, 16);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = '#e2e8f0';
+  ctx.stroke();
+
+  if (logoImg) {
+    const maxLogoW = 320;
+    const maxLogoH = 88;
+    const scale = Math.min(1, maxLogoW / logoImg.width, maxLogoH / logoImg.height);
+    const drawW = logoImg.width * scale;
+    const drawH = logoImg.height * scale;
+    ctx.drawImage(
+      logoImg,
+      width / 2 - drawW / 2,
+      cursorY + 18 + (maxLogoH - drawH) / 2,
+      drawW,
+      drawH,
+    );
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '800 20px Inter, system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(
+      (branding.nome || 'IDENTIFICAÇÃO FUNCIONAL').toUpperCase(),
+      width / 2,
+      cursorY + headerBoxHeight - 24,
+      headerW - 32,
+    );
+  } else {
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '800 22px Inter, system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(
+      (branding.nome || 'IDENTIFICAÇÃO FUNCIONAL').toUpperCase(),
+      width / 2,
+      cursorY + headerBoxHeight / 2,
+      headerW - 32,
+    );
+  }
+
+  cursorY += headerBoxHeight + 32;
+
+  // Title
+  ctx.fillStyle = '#0f172a';
+  ctx.font = '800 32px Inter, system-ui, -apple-system, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  for (const line of titleLines) {
+    ctx.fillText(line, width / 2, cursorY, textMaxW);
+    cursorY += 40;
+  }
+
+  cursorY += 6;
+
+  // Subtitle
+  ctx.fillStyle = '#475569';
+  ctx.font = '500 22px Inter, system-ui, -apple-system, sans-serif';
+  for (const line of subtitleLines) {
+    ctx.fillText(line, width / 2, cursorY, textMaxW);
+    cursorY += 30;
+  }
+
+  cursorY += 22;
+
+  // QR Container
+  const qrX = width / 2 - qrBoxSize / 2;
+  drawRoundedRect(ctx, qrX, cursorY, qrBoxSize, qrBoxSize, 18);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.stroke();
+  ctx.drawImage(qrImg, qrX + 12, cursorY + 12, qrBoxSize - 24, qrBoxSize - 24);
+
+  cursorY += qrBoxSize + 24;
+
+  // Code
+  ctx.fillStyle = '#0f172a';
+  ctx.font = '700 26px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.fillText(badge.code, width / 2, cursorY, textMaxW);
+
+  cursorY += 42;
+
+  // Divider
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(padOuter + 44, cursorY);
+  ctx.lineTo(width - padOuter - 44, cursorY);
+  ctx.stroke();
+
+  cursorY += 22;
+
+  // Details
+  ctx.fillStyle = '#334155';
+  ctx.font = '500 20px Inter, system-ui, -apple-system, sans-serif';
+  for (const line of detailLines) {
+    ctx.fillText(line, width / 2, cursorY, textMaxW);
+    cursorY += 30;
+  }
+
+  cursorY += 12;
+
+  // Subtle footer
+  ctx.fillStyle = '#64748b';
+  ctx.font = '700 15px Inter, system-ui, -apple-system, sans-serif';
+  ctx.fillText('SENTINELA • CREDENCIAL DE CONTROLE DE ACESSO', width / 2, cursorY, textMaxW);
+
+  const blob = await new Promise<Blob | null>((resolve) =>
+    canvas.toBlob((result) => resolve(result), 'image/png'),
+  );
+  if (!blob) {
+    throw new Error('Não foi possível gerar o arquivo PNG do crachá.');
+  }
+
+  const safeSlug = badge.code.replace(/[^a-zA-Z0-9_-]+/g, '-').toLowerCase() || 'credencial';
+  const url = URL.createObjectURL(blob);
+  try {
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `cracha-${safeSlug}.png`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
+
 const CATEGORY_LABELS: Record<AuditCategory, string> = {
   funcionario: 'Funcionário',
   frota: 'Frota & Obra',
@@ -94,6 +411,16 @@ export function AdminDashboard({
   const [activeTab, setActiveTab] = useState<AdminTab>('monitor');
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  // Company branding (client logo & name on badges)
+  const [companyNome, setCompanyNome] = useState(state.companyBranding.nome);
+  const [companyNomeDirty, setCompanyNomeDirty] = useState(false);
+
+  useEffect(() => {
+    if (!companyNomeDirty) {
+      setCompanyNome(state.companyBranding.nome);
+    }
+  }, [state.companyBranding.nome, companyNomeDirty]);
 
   // Monitor filters
   const [logSearch, setLogSearch] = useState('');
@@ -139,6 +466,7 @@ export function AdminDashboard({
     code: string;
     details: string[];
   } | null>(null);
+  const [downloadingBadgePng, setDownloadingBadgePng] = useState(false);
 
   // Machine form
   const [maqSearch, setMaqSearch] = useState('');
@@ -315,6 +643,64 @@ export function AdminDashboard({
     }
   }
 
+  async function handleSaveCompanyName() {
+    setSubmitting(true);
+    try {
+      const nomeFinal = companyNome.trim() || 'EMPRESA CONVENIADA';
+      await saveCompanyBrandingFs(user, {
+        nome: nomeFinal,
+        logoBase64: state.companyBranding.logoBase64,
+      });
+      setCompanyNome(nomeFinal);
+      setCompanyNomeDirty(false);
+      notify('ok', 'Nome da empresa atualizado para os crachás!');
+    } catch (err) {
+      handleActionError(err, 'Erro ao salvar nome da empresa.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleLogoFileChange(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setSubmitting(true);
+    try {
+      const logoBase64 = await compressLogoToDataUrl(file);
+      const nomeFinal = companyNome.trim() || 'EMPRESA CONVENIADA';
+      await saveCompanyBrandingFs(user, {
+        nome: nomeFinal,
+        logoBase64,
+      });
+      setCompanyNome(nomeFinal);
+      setCompanyNomeDirty(false);
+      notify('ok', 'Logo e nome da empresa atualizados para os crachás!');
+    } catch (err) {
+      handleActionError(err, 'Erro ao salvar logo da empresa.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleRemoveCompanyLogo() {
+    setSubmitting(true);
+    try {
+      const nomeFinal = companyNome.trim() || state.companyBranding.nome || 'EMPRESA CONVENIADA';
+      await saveCompanyBrandingFs(user, {
+        nome: nomeFinal,
+        logoBase64: '',
+      });
+      setCompanyNomeDirty(false);
+      notify('ok', 'Logo removida dos crachás.');
+    } catch (err) {
+      handleActionError(err, 'Erro ao remover logo.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   async function handleCreateEmployee(e: FormEvent) {
     e.preventDefault();
     setSubmitting(true);
@@ -475,6 +861,22 @@ export function AdminDashboard({
       handleActionError(err, 'Erro ao remover equipamento.');
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleDownloadBadgePng() {
+    if (!badgeModal) return;
+    setDownloadingBadgePng(true);
+    try {
+      await downloadBadgePng(badgeModal, state.companyBranding);
+      notify('ok', 'Imagem PNG do crachá baixada — pronta para enviar no WhatsApp.');
+    } catch (err) {
+      notify(
+        'err',
+        err instanceof Error ? err.message : 'Erro ao gerar imagem PNG do crachá.',
+      );
+    } finally {
+      setDownloadingBadgePng(false);
     }
   }
 
@@ -876,6 +1278,72 @@ export function AdminDashboard({
           {/* TAB 2: FUNCIONÁRIOS & QR CODE */}
           {activeTab === 'funcionarios' && (
             <div className="space-y-6">
+              {/* Identidade Visual do Crachá (Empresa Cliente) */}
+              <section className="bg-white p-4 rounded-xl border border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  {state.companyBranding.logoBase64 ? (
+                    <img
+                      src={state.companyBranding.logoBase64}
+                      alt="Logo Empresa"
+                      className="h-12 w-auto max-w-[140px] object-contain border border-slate-200 rounded-lg p-1 bg-slate-50 shrink-0"
+                    />
+                  ) : (
+                    <div className="h-12 w-12 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-center text-slate-400 shrink-0">
+                      <Building2 className="w-5 h-5" />
+                    </div>
+                  )}
+                  <div>
+                    <h4 className="font-bold text-sm text-slate-800">
+                      Identidade Visual do Crachá (Empresa Cliente)
+                    </h4>
+                    <p className="text-xs text-slate-500">
+                      Suba a logo da empresa que aparecerá no crachá virtual dos colaboradores.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+                  <input
+                    type="text"
+                    placeholder="Nome da Empresa"
+                    value={companyNome}
+                    onChange={(e) => {
+                      setCompanyNome(e.target.value);
+                      setCompanyNomeDirty(true);
+                    }}
+                    className="flex-1 min-w-[180px] sm:w-52 px-3 py-2 border border-slate-300 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => void handleSaveCompanyName()}
+                    className="px-3 py-2 border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-lg whitespace-nowrap cursor-pointer disabled:opacity-60"
+                  >
+                    Salvar Nome
+                  </button>
+                  <label className="cursor-pointer bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold px-3 py-2 rounded-lg whitespace-nowrap">
+                    Escolher Logo
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={submitting}
+                      onChange={(e) => void handleLogoFileChange(e)}
+                      className="hidden"
+                    />
+                  </label>
+                  {state.companyBranding.logoBase64 && (
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => void handleRemoveCompanyLogo()}
+                      title="Remover logo"
+                      className="p-2 border border-slate-200 hover:bg-red-50 text-slate-500 hover:text-red-600 rounded-lg cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </section>
+
               <section className="bg-white border border-slate-200 rounded-xl p-5">
                 <h2 className="text-base font-semibold text-slate-900 mb-1">
                   Cadastrar funcionário e gerar crachá QR Code
@@ -1925,9 +2393,18 @@ export function AdminDashboard({
             </div>
 
             <div className="border border-slate-200 rounded-xl p-5 flex flex-col items-center text-center bg-slate-50">
-              <p className="text-xs font-semibold text-blue-700 mb-1">
-                Portaria Industrial & Frota
-              </p>
+              <div className="w-full bg-white/95 rounded-xl p-3 flex flex-col items-center justify-center shadow-sm border border-slate-200/80 mb-3">
+                {state.companyBranding.logoBase64 && (
+                  <img
+                    src={state.companyBranding.logoBase64}
+                    alt="Logo da Empresa"
+                    className="h-12 max-w-[180px] object-contain"
+                  />
+                )}
+                <span className="text-xs font-extrabold tracking-wider text-slate-900 uppercase mt-1">
+                  {state.companyBranding.nome || 'IDENTIFICAÇÃO FUNCIONAL'}
+                </span>
+              </div>
               <h4 className="text-base font-bold text-slate-900">{badgeModal.title}</h4>
               <p className="text-xs text-slate-600 mb-4">{badgeModal.subtitle}</p>
               <QrCodeImage value={badgeModal.code} size={180} />
@@ -1941,19 +2418,28 @@ export function AdminDashboard({
               </div>
             </div>
 
-            <div className="flex gap-2 no-print">
+            <div className="flex flex-wrap gap-2 no-print">
+              <button
+                type="button"
+                disabled={downloadingBadgePng}
+                onClick={handleDownloadBadgePng}
+                className="flex-1 min-w-[160px] py-2 px-3 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-sm font-semibold rounded-lg flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Download className="w-4 h-4" />
+                <span>{downloadingBadgePng ? 'Gerando...' : 'Baixar PNG (WhatsApp)'}</span>
+              </button>
               <button
                 type="button"
                 onClick={() => window.print()}
-                className="flex-1 py-2 px-4 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-lg flex items-center justify-center gap-2 cursor-pointer"
+                className="py-2 px-3 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-lg flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Printer className="w-4 h-4" />
-                <span>Imprimir Crachá</span>
+                <span>Imprimir</span>
               </button>
               <button
                 type="button"
                 onClick={() => setBadgeModal(null)}
-                className="py-2 px-4 border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-medium rounded-lg cursor-pointer"
+                className="py-2 px-3 border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-medium rounded-lg cursor-pointer"
               >
                 Fechar
               </button>
