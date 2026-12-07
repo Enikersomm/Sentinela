@@ -170,3 +170,112 @@ export function getSystemRoleForCargo(cargo: string): 'porteiro' | 'admin' | nul
   return null;
 }
 
+export type PatrimonioTipo = 'maquina' | 'frota';
+
+export const TIPOS_FROTA: Record<string, string[]> = {
+  'Linha Amarela / Maquinário Pesado': [
+    'Pá Carregadeira',
+    'Retroescavadeira',
+    'Escavadeira Hidráulica',
+    'Motoniveladora (Patrol)',
+    'Trator de Esteira',
+    'Rolo Compactador',
+    'Mini Carregadeira (Bobcat)',
+    'Mini Escavadeira',
+    'Trator Agrícola / Pneus',
+    'Perfuratriz / Bate-Estacas',
+    'Vibroacabadora',
+    'Fresadora de Asfalto',
+  ],
+  'Movimentação de Carga e Elevação': [
+    'Empilhadeira',
+    'Guindaste',
+    'Caminhão Munck (Guindauto)',
+    'Manipulador Telescópico',
+    'Plataforma Elevatória',
+  ],
+  'Caminhões e Pesados': [
+    'Caminhão Basculante (Caçamba)',
+    'Caminhão Tanque / Pipa',
+    'Caminhão Comboio (Lubrificação)',
+    'Caminhão Baú',
+    'Caminhão Carroceria / Grade Baixa',
+    'Caminhão Betoneira',
+    'Caminhão Prancha (Cegonha/Transporte)',
+    'Cavalo Mecânico (Truck / Traçado)',
+  ],
+  'Carretas e Implementos': [
+    'Carreta Prancha (Carrega Tudo)',
+    'Carreta Basculante',
+    'Carreta Tanque',
+    'Carreta Graneleira / Carga Seca',
+    'Semi-Reboque',
+    'Reboque / Carretinha',
+  ],
+  'Veículos Leves e Utilitários': [
+    'Picape Leve (Ex: Saveiro / Strada)',
+    'Picape Média 4x4 (Ex: Hilux / S10 / Ranger)',
+    'Carro de Passeio / Administrativo',
+    'Utilitário / Furgão (Ex: Fiorino / Kangoo)',
+    'Van / Micro-ônibus',
+    'Ônibus',
+    'Motocicleta',
+  ],
+  'Equipamentos Estacionários / Apoio': [
+    'Gerador de Energia',
+    'Compressor de Ar',
+    'Torre de Iluminação',
+    "Bomba d'Água / Motobomba",
+  ],
+};
+
+export function getTipoPatrimonioByCategoria(categoria: string): PatrimonioTipo {
+  const fleetGroups = [
+    'Caminhões, Ônibus e Implementos',
+    'Carros, Picapes e Utilitários',
+    'Frota / Veículo',
+    'Caminhões e Pesados',
+    'Carretas e Implementos',
+    'Veículos Leves e Utilitários',
+  ];
+  if (fleetGroups.includes(categoria)) {
+    return 'frota';
+  }
+  const fleetItems = [
+    ...(TIPOS_FROTA['Caminhões e Pesados'] || []),
+    ...(TIPOS_FROTA['Carretas e Implementos'] || []),
+    ...(TIPOS_FROTA['Veículos Leves e Utilitários'] || []),
+    'Caminhão Munck (Guindauto)',
+  ];
+  if (fleetItems.includes(categoria)) {
+    return 'frota';
+  }
+  if (
+    /^(caminh[aã]o|carreta|semi-reboque|reboque|picape|carro|utilit[aá]rio|van\b|[oô]nibus|motocicleta|cavalo mec[aâ]nico)/i.test(
+      categoria.trim()
+    )
+  ) {
+    return 'frota';
+  }
+  return 'maquina';
+}
+
+export function getTipoPatrimonioFromMachine(machine: {
+  categoria: string;
+  placa?: string;
+  horimetro?: string;
+}): PatrimonioTipo {
+  const placa = (machine.placa || '').trim();
+  const reading = (machine.horimetro || '').trim();
+  if (placa && placa !== 'S/ Placa' && !/^s[eé]rie\b/i.test(placa)) {
+    return 'frota';
+  }
+  if (/\bkm\b/i.test(reading)) {
+    return 'frota';
+  }
+  if (/\bh\b/i.test(reading)) {
+    return 'maquina';
+  }
+  return getTipoPatrimonioByCategoria(machine.categoria);
+}
+

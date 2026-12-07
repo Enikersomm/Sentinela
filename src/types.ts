@@ -62,6 +62,7 @@ export interface Machine {
   placa: string;
   categoria: string;
   marca?: string;
+  responsavel?: string;
   obraPadrao: string;
   horimetro: string;
   status: 'patio' | 'obra';

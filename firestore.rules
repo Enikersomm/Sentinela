@@ -164,13 +164,14 @@ service cloud.firestore {
 
     function isValidMachine(data) {
       return data.keys().hasAll(['qrCode', 'codigo', 'nome', 'placa', 'categoria', 'obraPadrao', 'horimetro', 'status', 'motoristaAtual', 'destinoAtual', 'ultimoMovimentoEm', 'createdBy', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['qrCode', 'codigo', 'nome', 'placa', 'categoria', 'marca', 'obraPadrao', 'horimetro', 'status', 'motoristaAtual', 'destinoAtual', 'ultimoMovimentoEm', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['qrCode', 'codigo', 'nome', 'placa', 'categoria', 'marca', 'responsavel', 'obraPadrao', 'horimetro', 'status', 'motoristaAtual', 'destinoAtual', 'ultimoMovimentoEm', 'createdBy', 'createdAt', 'updatedAt'])
         && data.qrCode is string && data.qrCode.size() >= 5 && data.qrCode.size() <= 20 && data.qrCode.matches('^MAQ-[0-9]{1,10}$')
         && data.codigo is string && data.codigo.size() >= 2 && data.codigo.size() <= 30
         && data.nome is string && data.nome.size() >= 2 && data.nome.size() <= 120
         && data.placa is string && data.placa.size() >= 1 && data.placa.size() <= 40
         && data.categoria is string && data.categoria.size() >= 2 && data.categoria.size() <= 80
         && (!('marca' in data) || (data.marca is string && data.marca.size() <= 60))
+        && (!('responsavel' in data) || (data.responsavel is string && data.responsavel.size() <= 100))
         && data.obraPadrao is string && data.obraPadrao.size() >= 2 && data.obraPadrao.size() <= 100
         && data.horimetro is string && data.horimetro.size() >= 1 && data.horimetro.size() <= 30
         && data.status in ['patio', 'obra']
@@ -444,7 +445,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && isAuthorizedOperator()
         && (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['codigo', 'nome', 'placa', 'categoria', 'marca', 'obraPadrao', 'horimetro', 'status', 'motoristaAtual', 'destinoAtual', 'ultimoMovimentoEm', 'updatedAt']))
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['codigo', 'nome', 'placa', 'categoria', 'marca', 'responsavel', 'obraPadrao', 'horimetro', 'status', 'motoristaAtual', 'destinoAtual', 'ultimoMovimentoEm', 'updatedAt']))
           ||
           (
             existing().status == 'patio'

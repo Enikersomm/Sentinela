@@ -32,6 +32,7 @@ import {
   toggleGuardShiftFs,
 } from '../lib/firestoreService';
 import { formatCpf, formatDateTime, formatTime } from '../lib/format';
+import { getTipoPatrimonioFromMachine } from '../constants/catalogs';
 import { QrScannerPanel } from './QrScannerPanel';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -71,6 +72,7 @@ export function PorteiroConsole({
   const [fleetFilter, setFleetFilter] = useState('');
 
   const [machineModal, setMachineModal] = useState<Machine | null>(null);
+  const [customDriverMode, setCustomDriverMode] = useState(false);
   const [moveForm, setMoveForm] = useState({ motorista: '', destinoObra: '', horimetro: '' });
 
   const [partModal, setPartModal] = useState<PartRelease | null>(null);
@@ -184,9 +186,13 @@ export function PorteiroConsole({
   }
 
   function openMachineMovement(m: Machine) {
+    const prefilledDriver = m.motoristaAtual || m.responsavel || '';
+    const matchesEmployee =
+      prefilledDriver === '' || state.employees.some((e) => e.nome === prefilledDriver);
+    setCustomDriverMode(!matchesEmployee);
     setMachineModal(m);
     setMoveForm({
-      motorista: m.motoristaAtual || '',
+      motorista: prefilledDriver,
       destinoObra: m.destinoAtual || m.obraPadrao,
       horimetro: m.horimetro,
     });
@@ -475,7 +481,12 @@ export function PorteiroConsole({
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-3 border-t border-slate-200">
                     <div className="text-sm text-slate-600 space-y-0.5">
                       <p className="font-mono text-xs text-slate-500">
-                        {scanMatch.item.codigo} · {scanMatch.item.placa} · {scanMatch.item.horimetro}
+                        {scanMatch.item.codigo}
+                        {scanMatch.item.placa && scanMatch.item.placa !== 'S/ Placa'
+                          ? ` · ${scanMatch.item.placa}`
+                          : ''}
+                        {' · '}
+                        {scanMatch.item.horimetro}
                       </p>
                       <p className="text-xs font-semibold pt-1">
                         Localização:{' '}
@@ -685,19 +696,28 @@ export function PorteiroConsole({
                         <span className="font-semibold text-sm text-slate-900">{maq.nome}</span>
                       </div>
                       <p className="text-xs text-slate-500">
-                        <span className="font-mono">{maq.placa}</span>
-                        {maq.marca ? ` · ${maq.marca}` : ''} · {maq.categoria} · Leitura:{' '}
-                        <span className="font-mono tabular-nums">{maq.horimetro}</span>
+                        {maq.placa && maq.placa !== 'S/ Placa' && (
+                          <>
+                            <span className="font-mono">{maq.placa}</span> ·{' '}
+                          </>
+                        )}
+                        {maq.marca ? `${maq.marca} · ` : ''}
+                        {maq.categoria} ·{' '}
+                        {getTipoPatrimonioFromMachine(maq) === 'maquina'
+                          ? 'Horímetro'
+                          : 'KM'}
+                        : <span className="font-mono tabular-nums">{maq.horimetro}</span>
                       </p>
                       <p className="text-xs">
                         {maq.status === 'obra' ? (
                           <span className="font-semibold text-amber-700">
                             Em obra: {maq.destinoAtual || maq.obraPadrao} · Condutor:{' '}
-                            {maq.motoristaAtual}
+                            {maq.motoristaAtual || maq.responsavel || '—'}
                           </span>
                         ) : (
                           <span className="font-semibold text-emerald-700">
                             Disponível no pátio
+                            {maq.responsavel ? ` · Resp.: ${maq.responsavel}` : ''}
                           </span>
                         )}
                       </p>
@@ -981,14 +1001,41 @@ export function PorteiroConsole({
                   <label className="block text-xs font-medium text-slate-700 mb-1">
                     Motorista / Operador responsável
                   </label>
-                  <input
-                    type="text"
-                    required
-                    value={moveForm.motorista}
-                    onChange={(e) => setMoveForm({ ...moveForm, motorista: e.target.value })}
-                    placeholder="Nome do condutor"
-                    className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  />
+                  <select
+                    required={!customDriverMode}
+                    value={customDriverMode ? '__custom__' : moveForm.motorista}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === '__custom__') {
+                        setCustomDriverMode(true);
+                        setMoveForm({ ...moveForm, motorista: '' });
+                      } else {
+                        setCustomDriverMode(false);
+                        setMoveForm({ ...moveForm, motorista: val });
+                      }
+                    }}
+                    className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-lg bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  >
+                    <option value="">Selecione o funcionário responsável...</option>
+                    {[...state.employees]
+                      .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
+                      .map((emp) => (
+                        <option key={emp.id} value={emp.nome}>
+                          {emp.nome} · {emp.cargo}
+                        </option>
+                      ))}
+                    <option value="__custom__">Outro condutor (digitar nome)</option>
+                  </select>
+                  {customDriverMode && (
+                    <input
+                      type="text"
+                      required
+                      value={moveForm.motorista}
+                      onChange={(e) => setMoveForm({ ...moveForm, motorista: e.target.value })}
+                      placeholder="Digite o nome do condutor"
+                      className="mt-2 w-full px-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  )}
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
@@ -1008,13 +1055,19 @@ export function PorteiroConsole({
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Leitura atual (Horímetro / Odômetro)
+                {getTipoPatrimonioFromMachine(machineModal) === 'maquina'
+                  ? 'Horímetro atual (horas)'
+                  : 'Quilometragem atual (KM)'}
               </label>
               <input
                 type="text"
                 value={moveForm.horimetro}
                 onChange={(e) => setMoveForm({ ...moveForm, horimetro: e.target.value })}
-                placeholder="Ex: 142.450 km ou 4.835 h"
+                placeholder={
+                  getTipoPatrimonioFromMachine(machineModal) === 'maquina'
+                    ? 'Ex: 4.835 h'
+                    : 'Ex: 142.450 km'
+                }
                 className="w-full px-3 py-2.5 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>

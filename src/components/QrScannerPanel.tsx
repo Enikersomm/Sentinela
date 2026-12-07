@@ -485,7 +485,7 @@ export function QrScannerPanel({ onCodeDetected, loading = false }: QrScannerPan
             type="text"
             value={manualCode}
             onChange={(e) => setManualCode(e.target.value)}
-            placeholder="Código QR, CPF, placa ou NF (ex: FUNC-1001)"
+            placeholder="Só o nº ou código completo (ex: 1002, 2001, CPF, placa ou NF)"
             className="w-full min-h-[44px] pl-10 pr-3 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
           />
         </div>

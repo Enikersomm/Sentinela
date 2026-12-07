@@ -50,7 +50,15 @@ import {
   updateEmployeeFs,
 } from '../lib/firestoreService';
 import { formatCpf, formatDateTime, formatTime } from '../lib/format';
-import { getSystemRoleForCargo, LISTA_PROFISSOES, MARCAS_FROTA } from '../constants/catalogs';
+import {
+  getSystemRoleForCargo,
+  getTipoPatrimonioByCategoria,
+  getTipoPatrimonioFromMachine,
+  LISTA_PROFISSOES,
+  MARCAS_FROTA,
+  TIPOS_FROTA,
+} from '../constants/catalogs';
+import type { PatrimonioTipo } from '../constants/catalogs';
 import QRCode from 'qrcode';
 import { QrCodeImage } from './QrCodeImage';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -471,12 +479,18 @@ export function AdminDashboard({
   // Machine form
   const [maqSearch, setMaqSearch] = useState('');
   const [maqForm, setMaqForm] = useState({
+    tipo: 'maquina' as PatrimonioTipo,
+    modoManual: false,
+    tipoEquipamento: '',
+    tipoEquipamentoManual: '',
     codigo: '',
     marca: '',
+    marcaManual: '',
     modelo: '',
     placa: '',
     horimetro: '',
     obraPadrao: '',
+    responsavel: '',
   });
 
   // Parts / NF form
@@ -557,6 +571,11 @@ export function AdminDashboard({
     );
   }, [state.employees, empSearch]);
 
+  const sortedEmployees = useMemo(
+    () => [...state.employees].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')),
+    [state.employees]
+  );
+
   const filteredMachines = useMemo(() => {
     const q = maqSearch.trim().toLowerCase();
     if (!q) return state.machines;
@@ -565,7 +584,8 @@ export function AdminDashboard({
         m.nome.toLowerCase().includes(q) ||
         m.codigo.toLowerCase().includes(q) ||
         m.placa.toLowerCase().includes(q) ||
-        m.qrCode.toLowerCase().includes(q)
+        m.qrCode.toLowerCase().includes(q) ||
+        (m.responsavel || '').toLowerCase().includes(q)
     );
   }, [state.machines, maqSearch]);
 
@@ -818,33 +838,90 @@ export function AdminDashboard({
 
   async function handleCreateMachine(e: FormEvent) {
     e.preventDefault();
+    const isManualTipo = maqForm.modoManual || maqForm.tipoEquipamento === '__manual__';
+    const isManualMarca = maqForm.modoManual || maqForm.marca === '__manual__';
+
+    const tipoEquipamentoEfetivo = (
+      isManualTipo ? maqForm.tipoEquipamentoManual : maqForm.tipoEquipamento
+    ).trim();
+    const marcaSelecionada = (
+      isManualMarca ? maqForm.marcaManual : maqForm.marca
+    ).trim();
+    const modeloDigitado = maqForm.modelo.trim();
+    const codigoDigitado = maqForm.codigo.trim();
+
+    if (codigoDigitado.length < 2) {
+      notify('err', 'Informe o número de patrimônio/código (mínimo 2 caracteres).');
+      return;
+    }
+    if (tipoEquipamentoEfetivo.length < 2) {
+      notify('err', 'Informe o tipo de máquina ou veículo (mínimo 2 caracteres).');
+      return;
+    }
+    if (modeloDigitado.length < 2) {
+      notify('err', 'Informe o modelo ou nome do equipamento (mínimo 2 caracteres).');
+      return;
+    }
+
     setSubmitting(true);
     try {
-      const marcaSelecionada = maqForm.marca.trim();
-      const modeloDigitado = maqForm.modelo.trim();
+      const brandGroup = Object.entries(MARCAS_FROTA).find(([, brands]) =>
+        brands.includes(marcaSelecionada)
+      )?.[0];
+
       const matchedCategory =
-        Object.entries(MARCAS_FROTA).find(([, brands]) =>
-          brands.includes(marcaSelecionada)
-        )?.[0] || Object.keys(MARCAS_FROTA)[0];
+        maqForm.tipo === 'maquina'
+          ? brandGroup && getTipoPatrimonioByCategoria(brandGroup) === 'maquina'
+            ? brandGroup
+            : 'Maquinário Pesado / Linha Amarela'
+          : brandGroup && getTipoPatrimonioByCategoria(brandGroup) === 'frota'
+          ? brandGroup
+          : 'Caminhões, Ônibus e Implementos';
+
+      const nomeEquipamento = marcaSelecionada
+        ? `${marcaSelecionada} - ${modeloDigitado}`
+        : modeloDigitado;
+
+      const rawReading = maqForm.horimetro.trim();
+      let formattedReading = rawReading;
+      if (rawReading) {
+        if (maqForm.tipo === 'maquina' && !/[a-zA-Z]/.test(rawReading)) {
+          formattedReading = `${rawReading} h`;
+        } else if (maqForm.tipo === 'frota' && !/[a-zA-Z]/.test(rawReading)) {
+          formattedReading = `${rawReading} km`;
+        }
+      }
 
       await createMachineFs(user, state.machines, {
-        codigo: maqForm.codigo,
-        nome: `${marcaSelecionada} - ${modeloDigitado}`,
-        placa: maqForm.placa,
-        categoria: matchedCategory,
+        codigo: codigoDigitado,
+        nome: nomeEquipamento,
+        placa: maqForm.tipo === 'frota' ? maqForm.placa : 'S/ Placa',
+        categoria: tipoEquipamentoEfetivo || matchedCategory,
         marca: marcaSelecionada,
+        responsavel: maqForm.responsavel,
         obraPadrao: maqForm.obraPadrao,
-        horimetro: maqForm.horimetro,
+        horimetro: formattedReading,
       });
       setMaqForm({
+        tipo: maqForm.tipo,
+        modoManual: maqForm.modoManual,
+        tipoEquipamento: '',
+        tipoEquipamentoManual: '',
         codigo: '',
         marca: '',
+        marcaManual: '',
         modelo: '',
         placa: '',
         horimetro: '',
         obraPadrao: '',
+        responsavel: '',
       });
-      notify('ok', 'Equipamento/veículo adicionado à frota.');
+      notify(
+        'ok',
+        maqForm.tipo === 'maquina'
+          ? 'Máquina adicionada ao patrimônio.'
+          : 'Veículo adicionado à frota.'
+      );
     } catch (err) {
       handleActionError(err, 'Erro ao cadastrar patrimônio.');
     } finally {
@@ -1668,63 +1745,308 @@ export function AdminDashboard({
           {activeTab === 'maquinas' && (
             <div className="space-y-6">
               <section className="bg-white border border-slate-200 rounded-xl p-5">
-                <h2 className="text-base font-semibold text-slate-900 mb-1">
-                  Cadastrar veículo ou máquina patrimonial
-                </h2>
-                <p className="text-xs text-slate-500 mb-4">
-                  Controle de saída para obras externas, motorista responsável e leitura de horímetro/odômetro
-                </p>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+                  <div>
+                    <h2 className="text-base font-semibold text-slate-900">
+                      Cadastrar veículo ou máquina patrimonial
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      {maqForm.tipo === 'maquina'
+                        ? 'Modo Máquina: exibe apenas Horímetro (sem placa e sem KM)'
+                        : 'Modo Frota: exibe Placa e Quilometragem em KM (sem horímetro)'}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 self-start">
+                    <div
+                      role="group"
+                      aria-label="Modo de preenchimento"
+                      className="inline-flex p-1 bg-slate-100 border border-slate-200 rounded-lg"
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setMaqForm((prev) => ({
+                            ...prev,
+                            modoManual: false,
+                            tipoEquipamento:
+                              prev.tipoEquipamento === '__manual__' ? '' : prev.tipoEquipamento,
+                            marca: prev.marca === '__manual__' ? '' : prev.marca,
+                          }))
+                        }
+                        className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                          !maqForm.modoManual
+                            ? 'bg-white text-slate-900 shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Lista Padrão
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setMaqForm((prev) => ({
+                            ...prev,
+                            modoManual: true,
+                          }))
+                        }
+                        className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                          maqForm.modoManual
+                            ? 'bg-amber-600 text-white shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Cadastro Manual
+                      </button>
+                    </div>
+
+                    <div
+                      role="group"
+                      aria-label="Tipo de patrimônio"
+                      className="inline-flex p-1 bg-slate-100 border border-slate-200 rounded-lg"
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setMaqForm((prev) => ({
+                            ...prev,
+                            tipo: 'maquina',
+                            placa: '',
+                          }))
+                        }
+                        className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                          maqForm.tipo === 'maquina'
+                            ? 'bg-blue-600 text-white shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Máquina (Horímetro)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setMaqForm((prev) => ({
+                            ...prev,
+                            tipo: 'frota',
+                          }))
+                        }
+                        className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                          maqForm.tipo === 'frota'
+                            ? 'bg-slate-900 text-white shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Frota (KM + Placa)
+                      </button>
+                    </div>
+                  </div>
+                </div>
 
                 <form onSubmit={handleCreateMachine} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   <input
                     type="text"
                     required
+                    minLength={2}
+                    maxLength={30}
                     placeholder="Nº Patrimônio (Ex: PAT-009)"
                     value={maqForm.codigo}
                     onChange={(e) => setMaqForm({ ...maqForm, codigo: e.target.value.toUpperCase() })}
                     className="px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono uppercase focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
-                  <select
-                    required
-                    value={maqForm.marca}
-                    onChange={(e) => setMaqForm({ ...maqForm, marca: e.target.value })}
-                    className="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  >
-                    <option value="">Selecione a Marca...</option>
-                    {Object.entries(MARCAS_FROTA).map(([grupo, itens]) => (
-                      <optgroup key={grupo} label={grupo}>
-                        {itens.map((marca) => (
-                          <option key={marca} value={marca}>
-                            {marca}
-                          </option>
-                        ))}
-                      </optgroup>
-                    ))}
-                  </select>
+                  {maqForm.modoManual || maqForm.tipoEquipamento === '__manual__' ? (
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        required
+                        minLength={2}
+                        maxLength={80}
+                        placeholder="Tipo manual (Ex: Perfuratriz, Quadriciclo...)"
+                        value={maqForm.tipoEquipamentoManual}
+                        onChange={(e) =>
+                          setMaqForm({ ...maqForm, tipoEquipamentoManual: e.target.value })
+                        }
+                        className="flex-1 min-w-0 px-3 py-2 text-sm border border-amber-300 bg-amber-50/40 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      />
+                      {!maqForm.modoManual && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setMaqForm({
+                              ...maqForm,
+                              tipoEquipamento: '',
+                              tipoEquipamentoManual: '',
+                            })
+                          }
+                          title="Voltar para a lista padrão"
+                          className="px-2.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 border border-slate-300 rounded-lg bg-white shrink-0 cursor-pointer"
+                        >
+                          Lista
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <select
+                      required
+                      value={maqForm.tipoEquipamento}
+                      onChange={(e) => {
+                        const nextEquip = e.target.value;
+                        if (nextEquip === '__manual__') {
+                          setMaqForm({
+                            ...maqForm,
+                            tipoEquipamento: '__manual__',
+                          });
+                          return;
+                        }
+                        const nextTipo = nextEquip
+                          ? getTipoPatrimonioByCategoria(nextEquip)
+                          : maqForm.tipo;
+                        setMaqForm({
+                          ...maqForm,
+                          tipoEquipamento: nextEquip,
+                          tipo: nextTipo,
+                          placa: nextTipo === 'maquina' ? '' : maqForm.placa,
+                        });
+                      }}
+                      className="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    >
+                      <option value="">Selecione o Tipo de Máquina / Veículo...</option>
+                      {Object.entries(TIPOS_FROTA).map(([grupo, itens]) => (
+                        <optgroup key={grupo} label={grupo}>
+                          {itens.map((item) => (
+                            <option key={`${grupo}-${item}`} value={item}>
+                              {item}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
+                      <option value="__manual__">+ Outro (Digitar manualmente...)</option>
+                    </select>
+                  )}
+
+                  {maqForm.modoManual || maqForm.marca === '__manual__' ? (
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        required={!maqForm.modoManual}
+                        maxLength={60}
+                        placeholder={
+                          maqForm.modoManual
+                            ? 'Marca / Fabricante (Opcional)'
+                            : 'Digite a marca manualmente...'
+                        }
+                        value={maqForm.marcaManual}
+                        onChange={(e) => setMaqForm({ ...maqForm, marcaManual: e.target.value })}
+                        className="flex-1 min-w-0 px-3 py-2 text-sm border border-amber-300 bg-amber-50/40 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      />
+                      {!maqForm.modoManual && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setMaqForm({
+                              ...maqForm,
+                              marca: '',
+                              marcaManual: '',
+                            })
+                          }
+                          title="Voltar para a lista de marcas"
+                          className="px-2.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 border border-slate-300 rounded-lg bg-white shrink-0 cursor-pointer"
+                        >
+                          Lista
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <select
+                      required
+                      value={maqForm.marca}
+                      onChange={(e) => {
+                        const nextMarca = e.target.value;
+                        if (nextMarca === '__manual__') {
+                          setMaqForm({
+                            ...maqForm,
+                            marca: '__manual__',
+                          });
+                          return;
+                        }
+                        const brandGroup = Object.entries(MARCAS_FROTA).find(([, brands]) =>
+                          brands.includes(nextMarca)
+                        )?.[0];
+                        const nextTipo =
+                          !maqForm.tipoEquipamento && brandGroup
+                            ? getTipoPatrimonioByCategoria(brandGroup)
+                            : maqForm.tipo;
+                        setMaqForm({
+                          ...maqForm,
+                          marca: nextMarca,
+                          tipo: nextTipo,
+                          placa: nextTipo === 'maquina' ? '' : maqForm.placa,
+                        });
+                      }}
+                      className="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    >
+                      <option value="">Selecione a Marca...</option>
+                      {Object.entries(MARCAS_FROTA).map(([grupo, itens]) => (
+                        <optgroup key={grupo} label={grupo}>
+                          {itens.map((marca) => (
+                            <option key={`${grupo}-${marca}`} value={marca}>
+                              {marca}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
+                      <option value="__manual__">+ Outra marca (Digitar manualmente...)</option>
+                    </select>
+                  )}
                   <input
                     type="text"
                     required
-                    placeholder="Modelo (Ex: 416F / FH 540)"
+                    placeholder={
+                      maqForm.tipo === 'maquina'
+                        ? 'Modelo da máquina (Ex: Escavadeira 320D)'
+                        : 'Modelo do veículo (Ex: FH 540 / Hilux)'
+                    }
                     value={maqForm.modelo}
                     onChange={(e) => setMaqForm({ ...maqForm, modelo: e.target.value })}
                     className="px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
-                  <input
-                    type="text"
-                    placeholder="Placa (Opcional)"
-                    value={maqForm.placa}
-                    onChange={(e) => setMaqForm({ ...maqForm, placa: e.target.value.toUpperCase() })}
-                    className="px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono uppercase focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  />
+
+                  {maqForm.tipo === 'frota' && (
+                    <input
+                      type="text"
+                      placeholder="Placa do veículo (Ex: ABC-1D23)"
+                      value={maqForm.placa}
+                      onChange={(e) => setMaqForm({ ...maqForm, placa: e.target.value.toUpperCase() })}
+                      className="px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono uppercase focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  )}
+
                   <input
                     type="text"
                     required
-                    placeholder="Horímetro / KM"
+                    placeholder={
+                      maqForm.tipo === 'maquina'
+                        ? 'Horímetro atual (Ex: 4.820 h)'
+                        : 'Quilometragem / KM (Ex: 142.310 km)'
+                    }
                     value={maqForm.horimetro}
                     onChange={(e) => setMaqForm({ ...maqForm, horimetro: e.target.value })}
                     className="px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
-                  <div className="flex gap-2">
+
+                  <select
+                    value={maqForm.responsavel}
+                    onChange={(e) => setMaqForm({ ...maqForm, responsavel: e.target.value })}
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  >
+                    <option value="">Responsável pela máquina (Opcional)</option>
+                    {sortedEmployees.map((emp) => (
+                      <option key={emp.id} value={emp.nome}>
+                        {emp.nome} · {emp.cargo}
+                      </option>
+                    ))}
+                  </select>
+
+                  <div className="flex gap-2 sm:col-span-2 lg:col-span-1">
                     <input
                       type="text"
                       placeholder="Obra / Destino padrão"
@@ -1784,8 +2106,13 @@ export function AdminDashboard({
                           <td className="py-2.5 px-4">
                             <div className="font-medium text-slate-900">{maq.nome}</div>
                             <div className="text-xs text-slate-500">
-                              <span className="font-mono">{maq.placa}</span>
-                              {maq.marca ? ` · ${maq.marca}` : ''} · {maq.categoria}
+                              {maq.placa && maq.placa !== 'S/ Placa' && (
+                                <>
+                                  <span className="font-mono">{maq.placa}</span> ·{' '}
+                                </>
+                              )}
+                              {maq.marca ? `${maq.marca} · ` : ''}
+                              {maq.categoria}
                             </div>
                           </td>
                           <td className="py-2.5 px-4 text-xs">
@@ -1800,8 +2127,8 @@ export function AdminDashboard({
                             </div>
                             <div className="text-slate-500 mt-0.5">
                               {maq.status === 'obra'
-                                ? `${maq.destinoAtual || maq.obraPadrao} · Condutor: ${maq.motoristaAtual || '—'}`
-                                : maq.obraPadrao}
+                                ? `${maq.destinoAtual || maq.obraPadrao} · Condutor: ${maq.motoristaAtual || maq.responsavel || '—'}`
+                                : `${maq.obraPadrao}${maq.responsavel ? ` · Resp.: ${maq.responsavel}` : ''}`}
                             </div>
                           </td>
                           <td className="py-2.5 px-4 font-mono text-xs text-slate-700 whitespace-nowrap tabular-nums">
@@ -1811,18 +2138,26 @@ export function AdminDashboard({
                             <div className="inline-flex items-center gap-2">
                               <button
                                 type="button"
-                                onClick={() =>
+                                onClick={() => {
+                                  const tipoPat = getTipoPatrimonioFromMachine(maq);
+                                  const details: string[] = [];
+                                  if (tipoPat === 'frota' && maq.placa && maq.placa !== 'S/ Placa') {
+                                    details.push(`Placa: ${maq.placa}`);
+                                  }
+                                  if (maq.responsavel) {
+                                    details.push(`Responsável: ${maq.responsavel}`);
+                                  }
+                                  details.push(`Destino padrão: ${maq.obraPadrao}`);
+                                  details.push(
+                                    `${tipoPat === 'maquina' ? 'Horímetro' : 'KM'}: ${maq.horimetro}`
+                                  );
                                   setBadgeModal({
                                     title: maq.nome,
                                     subtitle: `${maq.codigo}${maq.marca ? ` · ${maq.marca}` : ''} · ${maq.categoria}`,
                                     code: maq.qrCode,
-                                    details: [
-                                      `Placa / Série: ${maq.placa}`,
-                                      `Destino padrão: ${maq.obraPadrao}`,
-                                      `Leitura: ${maq.horimetro}`,
-                                    ],
-                                  })
-                                }
+                                    details,
+                                  });
+                                }}
                                 className="px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50 border border-slate-200 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
                               >
                                 <QrCode className="w-3.5 h-3.5" />

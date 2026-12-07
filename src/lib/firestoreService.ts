@@ -379,6 +379,7 @@ export function subscribeAppState(
             placa: String(v.placa || ''),
             categoria: String(v.categoria || ''),
             marca: typeof v.marca === 'string' ? v.marca : undefined,
+            responsavel: typeof v.responsavel === 'string' && v.responsavel ? v.responsavel : undefined,
             obraPadrao: String(v.obraPadrao || ''),
             horimetro: String(v.horimetro || ''),
             status: v.status === 'obra' ? 'obra' : 'patio',
@@ -964,6 +965,7 @@ export async function createMachineFs(
     placa: string;
     categoria: string;
     marca?: string;
+    responsavel?: string;
     obraPadrao: string;
     horimetro: string;
   }
@@ -973,6 +975,7 @@ export async function createMachineFs(
   const placa = cleanStr(input.placa, 40).toUpperCase() || 'S/ Placa';
   const categoria = cleanStr(input.categoria, 80) || 'Maquinário Pesado / Linha Amarela';
   const marca = cleanStr(input.marca || '', 60);
+  const responsavel = cleanStr(input.responsavel || '', 100);
   const obraPadrao = cleanStr(input.obraPadrao, 100) || 'Pátio Central';
   const horimetro = cleanStr(input.horimetro, 30) || '0 h';
 
@@ -995,6 +998,7 @@ export async function createMachineFs(
     placa,
     categoria,
     ...(marca ? { marca } : {}),
+    ...(responsavel ? { responsavel } : {}),
     obraPadrao,
     horimetro,
     status: 'patio',
@@ -1010,7 +1014,7 @@ export async function createMachineFs(
     'frota',
     'Patrimônio Cadastrado',
     `${codigo} · ${nome}`,
-    `${marca ? `Marca: ${marca} · ` : ''}Placa/Série: ${placa} · Tag QR: ${qrCode}`,
+    `${marca ? `Marca: ${marca} · ` : ''}${placa !== 'S/ Placa' ? `Placa: ${placa} · ` : ''}${responsavel ? `Resp.: ${responsavel} · ` : ''}Tag QR: ${qrCode}`,
     user
   );
 
@@ -1448,6 +1452,19 @@ export async function toggleOperatorActiveFs(
   }
 }
 
+function matchesTrailingCode(candidate: string, queryNorm: string): boolean {
+  const upper = candidate.trim().toUpperCase();
+  const lastDash = upper.lastIndexOf('-');
+  if (lastDash < 0) return false;
+  const suffix = upper.slice(lastDash + 1);
+  if (!suffix) return false;
+  if (suffix === queryNorm) return true;
+  if (/^\d+$/.test(queryNorm) && /^\d+$/.test(suffix)) {
+    return Number(suffix) === Number(queryNorm);
+  }
+  return false;
+}
+
 export function findScanMatch(state: AppStatePayload, rawCode: string): ScanMatch {
   const trimmed = rawCode.trim();
   if (!trimmed) {
@@ -1456,33 +1473,55 @@ export function findScanMatch(state: AppStatePayload, rawCode: string): ScanMatc
   const normalized = trimmed.toUpperCase();
   const digitsOnly = trimmed.replace(/\D/g, '');
 
-  const emp = state.employees.find(
+  // 1. Exact matches (full QR code, registration, CPF, asset code, plate, doc, NF)
+  const empExact = state.employees.find(
     (e) =>
       e.qrCode.toUpperCase() === normalized ||
       e.matricula.toUpperCase() === normalized ||
       (digitsOnly.length === 11 && e.cpf === digitsOnly)
   );
-  if (emp) return { kind: 'employee', item: emp };
+  if (empExact) return { kind: 'employee', item: empExact };
 
-  const maq = state.machines.find(
+  const maqExact = state.machines.find(
     (m) =>
       m.qrCode.toUpperCase() === normalized ||
       m.codigo.toUpperCase() === normalized ||
       m.placa.toUpperCase() === normalized
   );
-  if (maq) return { kind: 'machine', item: maq };
+  if (maqExact) return { kind: 'machine', item: maqExact };
 
-  const vis = state.visitors.find(
+  const visExact = state.visitors.find(
     (v) =>
       v.qrCode.toUpperCase() === normalized ||
       (digitsOnly.length >= 6 && v.documento.replace(/\D/g, '') === digitsOnly)
   );
-  if (vis) return { kind: 'visitor', item: vis };
+  if (visExact) return { kind: 'visitor', item: visExact };
 
-  const part = state.parts.find(
+  const partExact = state.parts.find(
     (p) => p.qrCode.toUpperCase() === normalized || p.nf.toUpperCase() === normalized
   );
-  if (part) return { kind: 'part', item: part };
+  if (partExact) return { kind: 'part', item: partExact };
+
+  // 2. Fast shorthand lookup by trailing number/suffix (e.g. "1002" -> "FUNC-1002", "2001" -> "MAQ-2001")
+  const empShort = state.employees.find(
+    (e) =>
+      matchesTrailingCode(e.qrCode, normalized) ||
+      matchesTrailingCode(e.matricula, normalized)
+  );
+  if (empShort) return { kind: 'employee', item: empShort };
+
+  const maqShort = state.machines.find(
+    (m) =>
+      matchesTrailingCode(m.qrCode, normalized) ||
+      matchesTrailingCode(m.codigo, normalized)
+  );
+  if (maqShort) return { kind: 'machine', item: maqShort };
+
+  const visShort = state.visitors.find((v) => matchesTrailingCode(v.qrCode, normalized));
+  if (visShort) return { kind: 'visitor', item: visShort };
+
+  const partShort = state.parts.find((p) => matchesTrailingCode(p.qrCode, normalized));
+  if (partShort) return { kind: 'part', item: partShort };
 
   throw new Error(`Nenhum registro encontrado para o código "${trimmed}".`);
 }
