@@ -3,9 +3,9 @@ import { onAuthStateChanged, signOut } from 'firebase/auth';
 import type { User as FirebaseUser } from 'firebase/auth';
 import { auth } from './lib/firebase';
 import {
+  registerGuardShiftFs,
   resolveOperatorSession,
   subscribeAppState,
-  toggleGuardShiftFs,
 } from './lib/firestoreService';
 import type { AppStatePayload, AuthUser } from './types';
 import { LoginScreen } from './components/LoginScreen';
@@ -154,7 +154,7 @@ function AppContent() {
     const currentUser = effectiveUser;
     const currentGuard = appState?.activeGuard ?? null;
     if (currentUser && currentGuard?.operatorId === currentUser.id) {
-      await toggleGuardShiftFs(currentUser, currentGuard).catch(() => {});
+      await registerGuardShiftFs(currentUser, currentGuard, 'saida').catch(() => {});
     }
     setUser(null);
     setAppState(null);

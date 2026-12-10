@@ -17,6 +17,8 @@ export default defineConfig(() => {
           'apple-touch-icon.png',
           'assets/aistudio/47494c18-77e2-4d3c-8269-76ab7163c820_82364f6d.png',
           'assets/aistudio/9a2244be-6fea-4c97-8546-372cf681fb3f_5f2aad0e.png',
+          'assets/aistudio/fb6fa045-3784-49e3-b2ba-c484265fe60a_789b163e.png',
+          'assets/aistudio/M_quinas_Pesadas_em_A__o_6aa7f52d.png',
         ],
         manifest: {
           id: '/',

@@ -4,6 +4,7 @@ import {
   ArrowLeftRight,
   CheckCircle2,
   HardHat,
+  LogIn,
   LogOut,
   PackageCheck,
   QrCode,
@@ -27,10 +28,10 @@ import {
   createWalkinVisitorGateFs,
   findScanMatch,
   moveMachineGateFs,
+  registerGuardShiftFs,
   releasePartGateFs,
   stepVisitorGateFs,
   toggleEmployeeGateFs,
-  toggleGuardShiftFs,
 } from '../lib/firestoreService';
 import { formatCpf, formatDateTime, formatTime } from '../lib/format';
 import { getTipoPatrimonioFromMachine } from '../constants/catalogs';
@@ -160,13 +161,18 @@ export function PorteiroConsole({
     }
   }
 
-  async function handleToggleShift() {
+  async function handleRegisterShift(action: 'entrada' | 'saida') {
     setBusy(true);
     try {
-      const started = await toggleGuardShiftFs(user, state.activeGuard);
-      notify('ok', started ? 'Turno na guarita ativado.' : 'Turno da guarita pausado.');
+      await registerGuardShiftFs(user, state.activeGuard, action);
+      notify(
+        'ok',
+        action === 'entrada'
+          ? 'Entrada registrada na guarita. Bom turno!'
+          : 'Saída (fim de turno) registrada. Guarita liberada para o próximo vigia.'
+      );
     } catch (err) {
-      handleActionError(err, 'Erro ao atualizar turno.');
+      handleActionError(err, 'Erro ao registrar turno na guarita.');
     } finally {
       setBusy(false);
     }
@@ -314,12 +320,16 @@ export function PorteiroConsole({
       </header>
 
       <main className="flex-1 max-w-5xl w-full mx-auto px-4 py-5 space-y-5">
-        {/* Guard Active Shift Strip */}
+        {/* Guard Shift Entrada / Saída Strip */}
         <section className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <UserCheck
               className={`w-5 h-5 shrink-0 ${
-                isOnShift ? 'text-emerald-600' : 'text-amber-600'
+                isOnShift
+                  ? 'text-emerald-600'
+                  : state.activeGuard
+                  ? 'text-amber-600'
+                  : 'text-slate-400'
               }`}
             />
             <div>
@@ -328,10 +338,10 @@ export function PorteiroConsole({
               </p>
               <p className="text-xs text-slate-600 tabular-nums">
                 {isOnShift && state.activeGuard
-                  ? `Em turno ativo na guarita desde ${formatTime(state.activeGuard.turnoInicio)}`
+                  ? `Entrada registrada · Turno ativo na guarita desde ${formatTime(state.activeGuard.turnoInicio)}`
                   : state.activeGuard
-                  ? `Outro porteiro ativo: ${state.activeGuard.nome}`
-                  : 'Turno pausado'}
+                  ? `Guarita ocupada por ${state.activeGuard.nome} (desde ${formatTime(state.activeGuard.turnoInicio)}) — aguarde o fim de turno para entrar`
+                  : 'Guarita livre — registre sua entrada para iniciar o turno'}
               </p>
             </div>
           </div>
@@ -340,15 +350,43 @@ export function PorteiroConsole({
             <PWAInstallButton variant="subtle" />
             <button
               type="button"
-              disabled={busy}
-              onClick={handleToggleShift}
-              className={`min-h-[44px] px-4 py-2 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              disabled={busy || state.activeGuard !== null}
+              onClick={() => void handleRegisterShift('entrada')}
+              title={
                 isOnShift
-                  ? 'border-slate-300 text-slate-700 hover:bg-slate-100'
-                  : 'bg-emerald-600 hover:bg-emerald-700 border-emerald-600 text-white'
+                  ? 'Sua entrada já foi registrada neste turno'
+                  : state.activeGuard
+                  ? `Aguarde ${state.activeGuard.nome} registrar a saída (fim de turno)`
+                  : 'Registrar entrada na guarita'
+              }
+              className={`min-h-[44px] px-4 py-2 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                state.activeGuard === null
+                  ? 'bg-emerald-600 hover:bg-emerald-700 border-emerald-600 text-white cursor-pointer'
+                  : 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
               }`}
             >
-              {isOnShift ? 'Pausar Turno' : 'Assumir Guarita'}
+              <LogIn className="w-4 h-4 shrink-0" />
+              <span>Entrada</span>
+            </button>
+            <button
+              type="button"
+              disabled={busy || !isOnShift}
+              onClick={() => void handleRegisterShift('saida')}
+              title={
+                isOnShift
+                  ? 'Registrar saída e liberar a guarita para o próximo porteiro/vigia'
+                  : state.activeGuard
+                  ? `Somente ${state.activeGuard.nome} pode registrar o fim de turno ativo`
+                  : 'Registre sua entrada antes de registrar a saída'
+              }
+              className={`min-h-[44px] px-4 py-2 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                isOnShift
+                  ? 'bg-amber-600 hover:bg-amber-700 border-amber-600 text-white cursor-pointer'
+                  : 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+              }`}
+            >
+              <LogOut className="w-4 h-4 shrink-0" />
+              <span>Saída (Fim de Turno)</span>
             </button>
           </div>
         </section>

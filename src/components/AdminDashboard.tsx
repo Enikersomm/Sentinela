@@ -1195,24 +1195,32 @@ export function AdminDashboard({
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
-      {/* Top Bar Contract: 3 zones */}
-      <header className="no-print bg-slate-900 text-white border-b border-slate-800 sticky top-0 z-30">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
-          <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
+      {/* Top Bar Contract: 3 zones with full-width fleet banner */}
+      <header className="no-print sticky top-0 z-30 overflow-hidden bg-slate-900 text-white border-b border-slate-800">
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-[url('/assets/aistudio/M_quinas_Pesadas_em_A__o_6aa7f52d.png')] bg-repeat-x bg-bottom bg-[length:auto_118%] opacity-55 pointer-events-none select-none"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-gradient-to-r from-slate-900/85 via-slate-900/55 to-slate-900/85 pointer-events-none"
+        />
+        <div className="relative z-10 max-w-[1440px] mx-auto px-4 sm:px-6 h-20 flex items-center justify-between gap-8">
+          <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0 px-2.5 py-1 rounded-lg bg-slate-900/70 backdrop-blur-[2px]">
             <Shield className="w-5 h-5 text-blue-400 shrink-0" />
-            <span className="font-display font-bold text-base tracking-tight text-white whitespace-nowrap">
+            <span className="font-display font-bold text-base tracking-tight text-white whitespace-nowrap drop-shadow-sm">
               Portaria
             </span>
           </div>
 
-          <div className="hidden md:flex items-center gap-4 text-sm text-slate-300 truncate">
-            <span className="truncate">RH & Administração · {user.nome}</span>
+          <div className="hidden md:flex items-center gap-4 text-sm text-slate-100 truncate px-3 py-1 rounded-lg bg-slate-900/70 backdrop-blur-[2px] drop-shadow-sm">
+            <span className="truncate font-medium">RH & Administração · {user.nome}</span>
           </div>
 
           <button
             type="button"
             onClick={onLogout}
-            className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-white text-xs font-medium rounded-lg border border-slate-700 transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+            className="px-3.5 py-2 bg-slate-900/85 hover:bg-slate-800 text-white text-xs font-medium rounded-lg border border-slate-600/80 transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer backdrop-blur-[2px]"
           >
             <LogOut className="w-4 h-4" />
             <span>Sair</span>

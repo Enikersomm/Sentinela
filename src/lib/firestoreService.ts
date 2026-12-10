@@ -543,33 +543,24 @@ export function subscribeAppState(
 
 // ==================== MUTATIONS ====================
 
-export async function toggleGuardShiftFs(
+export async function registerGuardShiftFs(
   user: AuthUser,
-  currentActiveGuard: ActiveGuardInfo | null
-): Promise<boolean> {
-  const isCurrentlyOnShift = currentActiveGuard?.operatorId === user.id;
+  currentActiveGuard: ActiveGuardInfo | null,
+  action: 'entrada' | 'saida'
+): Promise<'entrada' | 'saida'> {
   const batch = writeBatch(db);
   const guaritaRef = doc(db, 'system', 'guarita');
 
-  if (isCurrentlyOnShift) {
-    batch.set(guaritaRef, {
-      ativo: false,
-      operatorId: '',
-      nome: '',
-      cpf: '',
-      turnoInicio: null,
-      updatedBy: user.id,
-      updatedAt: serverTimestamp(),
-    });
-    addAuditEntryToBatch(
-      batch,
-      'guarita',
-      'Guarita em Pausa / Sem Turno',
-      user.nome,
-      'Operador pausou o turno ativo na guarita',
-      user
-    );
-  } else {
+  if (action === 'entrada') {
+    if (currentActiveGuard && currentActiveGuard.operatorId !== user.id) {
+      throw new Error(
+        `${currentActiveGuard.nome} ainda não registrou a saída (fim de turno) na guarita. Aguarde a liberação do turno para registrar sua entrada.`
+      );
+    }
+    if (currentActiveGuard?.operatorId === user.id) {
+      throw new Error('Sua entrada já está registrada neste turno.');
+    }
+
     batch.set(guaritaRef, {
       ativo: true,
       operatorId: user.id,
@@ -582,18 +573,45 @@ export async function toggleGuardShiftFs(
     addAuditEntryToBatch(
       batch,
       'guarita',
-      'Turno de Portaria Iniciado',
+      'Entrada de Vigia / Início de Turno',
       user.nome,
-      currentActiveGuard
-        ? `Assumiu a guarita (substituiu ${currentActiveGuard.nome})`
-        : 'Operador iniciou turno na guarita principal',
+      'Operador registrou entrada e iniciou o turno na guarita',
+      user
+    );
+  } else {
+    if (!currentActiveGuard) {
+      throw new Error('Não há turno ativo na guarita para registrar saída.');
+    }
+    if (currentActiveGuard.operatorId !== user.id && user.role !== 'admin') {
+      throw new Error(
+        `Somente ${currentActiveGuard.nome} pode registrar a saída (fim de turno) atual.`
+      );
+    }
+
+    batch.set(guaritaRef, {
+      ativo: false,
+      operatorId: '',
+      nome: '',
+      cpf: '',
+      turnoInicio: null,
+      updatedBy: user.id,
+      updatedAt: serverTimestamp(),
+    });
+    addAuditEntryToBatch(
+      batch,
+      'guarita',
+      'Saída de Vigia / Fim de Turno',
+      currentActiveGuard.nome,
+      currentActiveGuard.operatorId === user.id
+        ? 'Operador registrou saída e encerrou o turno na guarita'
+        : `Turno encerrado pela administração (${user.nome}) para liberação da guarita`,
       user
     );
   }
 
   try {
     await batch.commit();
-    return !isCurrentlyOnShift;
+    return action;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'system/guarita');
   }

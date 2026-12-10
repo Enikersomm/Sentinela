@@ -5,30 +5,19 @@ const SENTINELA_LOGO_SRC =
   '/assets/aistudio/47494c18-77e2-4d3c-8269-76ab7163c820_82364f6d.png';
 const SPLASH_BG_SRC =
   '/assets/aistudio/9a2244be-6fea-4c97-8546-372cf681fb3f_5f2aad0e.png';
+const VIGIA_MASCOT_SRC =
+  '/assets/aistudio/fb6fa045-3784-49e3-b2ba-c484265fe60a_789b163e.png';
 
 interface SplashScreenProps {
   onComplete: () => void;
 }
 
 export function SplashScreen({ onComplete }: SplashScreenProps) {
-  const [elapsedMs, setElapsedMs] = useState(0);
   const [fadingOut, setFadingOut] = useState(false);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
 
   useEffect(() => {
-    const start = performance.now();
-    let rafId = 0;
-
-    const tick = (now: number) => {
-      const nextElapsed = Math.min(SPLASH_DURATION_MS, now - start);
-      setElapsedMs(nextElapsed);
-      if (nextElapsed < SPLASH_DURATION_MS) {
-        rafId = requestAnimationFrame(tick);
-      }
-    };
-    rafId = requestAnimationFrame(tick);
-
     const fadeTimer = window.setTimeout(() => {
       setFadingOut(true);
     }, SPLASH_DURATION_MS - 350);
@@ -38,14 +27,10 @@ export function SplashScreen({ onComplete }: SplashScreenProps) {
     }, SPLASH_DURATION_MS);
 
     return () => {
-      cancelAnimationFrame(rafId);
       window.clearTimeout(fadeTimer);
       window.clearTimeout(doneTimer);
     };
   }, []);
-
-  const progressPct = Math.min(100, (elapsedMs / SPLASH_DURATION_MS) * 100);
-  const remainingSec = Math.max(0, Math.ceil((SPLASH_DURATION_MS - elapsedMs) / 1000));
 
   return (
     <div
@@ -66,7 +51,7 @@ export function SplashScreen({ onComplete }: SplashScreenProps) {
         className="absolute inset-0 bg-gradient-to-b from-slate-950/35 via-slate-950/25 to-slate-950/75"
       />
 
-      <div className="relative z-10 w-full max-w-md flex flex-col items-center text-center space-y-8">
+      <div className="relative z-10 w-full max-w-md flex flex-col items-center text-center space-y-6">
         <div className="w-full max-w-[320px] sm:max-w-[370px]">
           <img
             src={SENTINELA_LOGO_SRC}
@@ -75,16 +60,24 @@ export function SplashScreen({ onComplete }: SplashScreenProps) {
           />
         </div>
 
-        <div className="w-full max-w-xs space-y-2.5 bg-slate-950/55 backdrop-blur-sm border border-white/10 rounded-xl px-4 py-3">
-          <div className="h-1.5 w-full bg-slate-800 rounded-full overflow-hidden">
-            <div
-              className="h-full bg-blue-500 transition-none"
-              style={{ width: `${progressPct}%` }}
-            />
-          </div>
-          <div className="flex items-center justify-between text-xs text-slate-200 tabular-nums">
-            <span>Inicializando sistema de portaria...</span>
-            <span className="font-mono">{remainingSec}s</span>
+        <div className="w-full max-w-xs sm:max-w-sm bg-slate-950/60 backdrop-blur-sm border border-white/10 rounded-xl px-5 pb-3.5 shadow-xl">
+          <div className="space-y-2 pt-14 relative">
+            <div className="absolute top-1 left-0 w-16 h-16 pointer-events-none animate-vigia-track">
+              <img
+                src={VIGIA_MASCOT_SRC}
+                alt="Vigia Sentinela"
+                className="w-full h-full object-contain animate-vigia-step drop-shadow-md select-none"
+              />
+            </div>
+
+            <div className="w-full bg-slate-800/90 h-2.5 rounded-full overflow-hidden border border-slate-700/70 p-0.5 shadow-inner">
+              <div className="bg-gradient-to-r from-blue-600 via-blue-400 to-amber-500 h-full rounded-full animate-splash-bar" />
+            </div>
+
+            <div className="flex justify-between items-center text-[11px] text-slate-400 font-medium tracking-wide">
+              <span id="splash-status-text">Iniciando ronda na guarita...</span>
+              <span className="text-amber-400 font-bold">v1.0</span>
+            </div>
           </div>
         </div>
       </div>

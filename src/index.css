@@ -26,6 +26,33 @@
   font-variant-numeric: tabular-nums;
 }
 
+@keyframes loadProgress {
+  0% { width: 0%; }
+  100% { width: 100%; }
+}
+
+@keyframes walkMove {
+  0% { left: 0%; transform: translateX(-20%); }
+  100% { left: 100%; transform: translateX(-80%); }
+}
+
+@keyframes walkStep {
+  0%, 100% { transform: translateY(0px) rotate(-2deg); }
+  50% { transform: translateY(-4px) rotate(2deg); }
+}
+
+.animate-splash-bar {
+  animation: loadProgress 5s linear forwards;
+}
+
+.animate-vigia-track {
+  animation: walkMove 5s linear forwards;
+}
+
+.animate-vigia-step {
+  animation: walkStep 0.45s ease-in-out infinite;
+}
+
 @media print {
   .no-print {
     display: none !important;
