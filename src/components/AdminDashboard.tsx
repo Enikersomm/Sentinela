@@ -8,6 +8,7 @@ import {
   Download,
   HardHat,
   IdCard,
+  ImagePlus,
   KeyRound,
   LogOut,
   PackageCheck,
@@ -17,6 +18,7 @@ import {
   QrCode,
   Search,
   Shield,
+  Smartphone,
   Trash2,
   Truck,
   User,
@@ -71,8 +73,10 @@ import {
 } from '../constants/catalogs';
 import type { PatrimonioTipo } from '../constants/catalogs';
 import QRCode from 'qrcode';
+import { compressPhoto3x4ToDataUrl } from '../lib/photo3x4';
 import { QrCodeImage } from './QrCodeImage';
 import { PWAInstallButton } from './PWAInstallButton';
+import { Camera3x4Modal } from './Camera3x4Modal';
 
 type AdminTab =
   | 'monitor'
@@ -140,46 +144,6 @@ async function compressLogoToDataUrl(file: File): Promise<string> {
     }
 
     throw new Error('A logo selecionada é muito pesada mesmo após compressão. Use outra imagem.');
-  } finally {
-    URL.revokeObjectURL(objectUrl);
-  }
-}
-
-async function compressPhoto3x4ToDataUrl(file: File): Promise<string> {
-  const objectUrl = URL.createObjectURL(file);
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('Não foi possível ler a foto selecionada.'));
-      el.src = objectUrl;
-    });
-
-    const canvas = document.createElement('canvas');
-    canvas.width = 300;
-    canvas.height = 400;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      throw new Error('Navegador sem suporte a processamento de imagem.');
-    }
-
-    const scale = Math.max(canvas.width / img.width, canvas.height / img.height);
-    const x = canvas.width / 2 - (img.width / 2) * scale;
-    const y = canvas.height / 2 - (img.height / 2) * scale;
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(img, x, y, img.width * scale, img.height * scale);
-
-    const highQuality = canvas.toDataURL('image/jpeg', 0.85);
-    if (highQuality.length <= 180000) {
-      return highQuality;
-    }
-    const mediumQuality = canvas.toDataURL('image/jpeg', 0.7);
-    if (mediumQuality.length <= 180000) {
-      return mediumQuality;
-    }
-
-    throw new Error('A foto selecionada é muito pesada mesmo após compressão. Use outra imagem.');
   } finally {
     URL.revokeObjectURL(objectUrl);
   }
@@ -665,6 +629,7 @@ export function AdminDashboard({
     role: 'porteiro' as 'porteiro' | 'admin',
   });
   const [deletingEmployee, setDeletingEmployee] = useState<Employee | null>(null);
+  const [photoCameraTarget, setPhotoCameraTarget] = useState<'create' | 'edit' | null>(null);
   const [badgeModal, setBadgeModal] = useState<{
     title: string;
     subtitle: string;
@@ -2068,39 +2033,70 @@ export function AdminDashboard({
                     onChange={(e) => setEmpForm({ ...empForm, turno: e.target.value })}
                     className="px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
-                  <div className="flex items-center gap-2 sm:col-span-2 lg:col-span-3">
-                    <label className="cursor-pointer bg-slate-50 hover:bg-slate-100 border border-slate-300 text-slate-700 px-3 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-2">
-                      {empForm.foto3x4 ? (
-                        <img
-                          src={empForm.foto3x4}
-                          alt="Prévia 3x4"
-                          className="w-6 h-8 object-cover rounded border border-slate-300 shrink-0"
-                        />
-                      ) : (
-                        <Camera className="w-4 h-4 text-blue-600 shrink-0" />
-                      )}
-                      <span>{empForm.foto3x4 ? 'Foto 3x4 OK ✓' : 'Foto 3x4'}</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={(e) => void handleEmpPhotoChange(e)}
-                        className="hidden"
-                      />
-                    </label>
-                    {empForm.foto3x4 && (
-                      <button
-                        type="button"
-                        onClick={() => setEmpForm({ ...empForm, foto3x4: '' })}
-                        title="Remover foto 3x4"
-                        className="px-2.5 py-2 text-xs text-slate-500 hover:text-red-600 border border-slate-200 rounded-lg cursor-pointer"
-                      >
-                        Remover foto
-                      </button>
-                    )}
+                  <div className="flex flex-wrap items-center justify-between gap-3 sm:col-span-2 lg:col-span-3 p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <div className="w-12 h-16 rounded-lg bg-white border border-slate-300 overflow-hidden flex items-center justify-center shrink-0">
+                        {empForm.foto3x4 ? (
+                          <img
+                            src={empForm.foto3x4}
+                            alt="Prévia 3x4"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <span className="text-[10px] font-semibold text-slate-400">3x4</span>
+                        )}
+                      </div>
+                      <div className="space-y-1.5">
+                        <p className="text-xs font-semibold text-slate-800">
+                          {empForm.foto3x4 ? 'Foto 3x4 pronta para o crachá ✓' : 'Foto 3x4 do Colaborador'}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setPhotoCameraTarget('create')}
+                            className="bg-blue-600 hover:bg-blue-700 text-white px-2.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Camera className="w-3.5 h-3.5 shrink-0" />
+                            <span>Tirar Foto 3x4</span>
+                          </button>
+                          <label className="cursor-pointer bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 px-2.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5">
+                            <Smartphone className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                            <span>Câmera Celular</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              capture="environment"
+                              onChange={(e) => void handleEmpPhotoChange(e)}
+                              className="hidden"
+                            />
+                          </label>
+                          <label className="cursor-pointer bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 px-2.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5">
+                            <ImagePlus className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                            <span>Galeria</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={(e) => void handleEmpPhotoChange(e)}
+                              className="hidden"
+                            />
+                          </label>
+                          {empForm.foto3x4 && (
+                            <button
+                              type="button"
+                              onClick={() => setEmpForm({ ...empForm, foto3x4: '' })}
+                              title="Remover foto 3x4"
+                              className="px-2.5 py-1.5 text-xs text-red-600 hover:bg-red-50 border border-red-200 bg-white rounded-lg cursor-pointer"
+                            >
+                              Remover
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
                     <button
                       type="submit"
                       disabled={submitting}
-                      className="ml-auto px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-lg flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                      className="ml-auto px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-lg flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       <Plus className="w-4 h-4" />
                       <span>Cadastrar</span>
@@ -3508,7 +3504,7 @@ export function AdminDashboard({
           role="dialog"
           aria-modal="true"
         >
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg p-6 space-y-4">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg p-6 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-start justify-between gap-4">
               <div>
                 <p className="text-xs font-medium text-slate-500 font-mono">
@@ -3542,10 +3538,29 @@ export function AdminDashboard({
                 </div>
                 <div className="space-y-1.5 min-w-0">
                   <p className="text-xs font-semibold text-slate-800">Foto 3x4 do Crachá</p>
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setPhotoCameraTarget('edit')}
+                      className="bg-blue-600 hover:bg-blue-700 text-white px-2.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Camera className="w-3.5 h-3.5 shrink-0" />
+                      <span>Tirar Foto 3x4</span>
+                    </button>
                     <label className="cursor-pointer bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 px-2.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5">
-                      <Camera className="w-3.5 h-3.5 text-blue-600" />
-                      <span>{editEmpForm.foto3x4 ? 'Trocar foto 3x4' : 'Adicionar Foto 3x4'}</span>
+                      <Smartphone className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                      <span>Câmera Celular</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        onChange={(e) => void handleEditEmpPhotoChange(e)}
+                        className="hidden"
+                      />
+                    </label>
+                    <label className="cursor-pointer bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 px-2.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5">
+                      <ImagePlus className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                      <span>Galeria</span>
                       <input
                         type="file"
                         accept="image/*"
@@ -3557,7 +3572,7 @@ export function AdminDashboard({
                       <button
                         type="button"
                         onClick={() => setEditEmpForm({ ...editEmpForm, foto3x4: '' })}
-                        className="px-2.5 py-1.5 text-xs text-red-600 hover:bg-red-50 border border-red-200 rounded-lg cursor-pointer"
+                        className="px-2.5 py-1.5 text-xs text-red-600 hover:bg-red-50 border border-red-200 bg-white rounded-lg cursor-pointer"
                       >
                         Remover
                       </button>
@@ -4908,6 +4923,20 @@ export function AdminDashboard({
           </div>
         </div>
       )}
+      <Camera3x4Modal
+        open={photoCameraTarget !== null}
+        onClose={() => setPhotoCameraTarget(null)}
+        onConfirm={(dataUrl) => {
+          if (photoCameraTarget === 'edit') {
+            setEditEmpForm((prev) => ({ ...prev, foto3x4: dataUrl }));
+            notify('ok', 'Foto 3x4 atualizada! Clique em "Salvar alterações" para enviar.');
+          } else {
+            setEmpForm((prev) => ({ ...prev, foto3x4: dataUrl }));
+            notify('ok', 'Foto 3x4 capturada e pronta para enviar no cadastro.');
+          }
+          setPhotoCameraTarget(null);
+        }}
+      />
     </div>
   );
 }
