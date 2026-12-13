@@ -34,7 +34,7 @@ export function SplashScreen({ onComplete }: SplashScreenProps) {
   return (
     <div
       id="splash-screen"
-      className={`fixed inset-0 z-50 bg-black flex flex-col items-center justify-center p-6 transition-opacity duration-700 ${
+      className={`fixed inset-0 z-[100] bg-black flex flex-col items-center justify-center p-6 transition-opacity duration-700 ${
         fadingOut ? 'opacity-0' : 'opacity-100'
       }`}
       role="status"
@@ -67,6 +67,7 @@ export function SplashScreen({ onComplete }: SplashScreenProps) {
               loop
               muted
               playsInline
+              preload="auto"
               className="w-full h-full object-contain mix-blend-screen"
             />
           </div>

@@ -17,7 +17,21 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { ErrorBoundary } from './components/ErrorBoundary';
 
 const LOGIN_MODE_KEY = 'sentinela_login_mode';
-const SPLASH_SHOWN_KEY = 'sentinela_splash_shown';
+let splashHandledThisLoad = false;
+
+function shouldShowSplashOnBoot(): boolean {
+  if (splashHandledThisLoad) {
+    return false;
+  }
+  splashHandledThisLoad = true;
+  try {
+    window.sessionStorage.removeItem('sentinela_splash_last_shown_at');
+    window.sessionStorage.removeItem('sentinela_splash_shown');
+  } catch {
+    // Ignore storage errors
+  }
+  return true;
+}
 
 function getInitialLoginMode(): LoginMode {
   try {
@@ -28,20 +42,8 @@ function getInitialLoginMode(): LoginMode {
   }
 }
 
-function shouldShowInitialSplash(): boolean {
-  try {
-    if (window.sessionStorage.getItem(SPLASH_SHOWN_KEY) === '1') {
-      return false;
-    }
-    window.sessionStorage.setItem(SPLASH_SHOWN_KEY, '1');
-    return true;
-  } catch {
-    return true;
-  }
-}
-
 function AppContent() {
-  const [showSplash, setShowSplash] = useState<boolean>(shouldShowInitialSplash);
+  const [showSplash, setShowSplash] = useState<boolean>(shouldShowSplashOnBoot);
   const [loginMode, setLoginMode] = useState<LoginMode>(getInitialLoginMode);
   const [authReady, setAuthReady] = useState(false);
   const [authLoading, setAuthLoading] = useState(true);
@@ -53,6 +55,7 @@ function AppContent() {
   const verifySeqRef = useRef(0);
 
   const handleSplashComplete = useCallback(() => {
+    splashHandledThisLoad = true;
     setShowSplash(false);
   }, []);
 
