@@ -1865,14 +1865,13 @@ export function findScanMatch(state: AppStatePayload, rawCode: string): ScanMatc
   const normalized = trimmed.toUpperCase();
   const digitsOnly = trimmed.replace(/\D/g, '');
 
-  // 1. Exact matches (full QR code, registration, CPF, asset code, plate, doc, NF)
-  const empExact = state.employees.find(
+  // 1. Exact primary identifier matches (full QR code, CPF, asset code, plate, doc, NF)
+  const empPrimaryExact = state.employees.find(
     (e) =>
       e.qrCode.toUpperCase() === normalized ||
-      e.matricula.toUpperCase() === normalized ||
       (digitsOnly.length === 11 && e.cpf === digitsOnly)
   );
-  if (empExact) return { kind: 'employee', item: empExact };
+  if (empPrimaryExact) return { kind: 'employee', item: empPrimaryExact };
 
   const maqExact = state.machines.find(
     (m) =>
@@ -1894,26 +1893,30 @@ export function findScanMatch(state: AppStatePayload, rawCode: string): ScanMatc
   );
   if (partExact) return { kind: 'part', item: partExact };
 
-  // 2. Fast shorthand lookup by trailing number/suffix (e.g. "1002" -> "FUNC-1002", "2001" -> "MAQ-2001")
-  const empShort = state.employees.find(
-    (e) =>
-      matchesTrailingCode(e.qrCode, normalized) ||
-      matchesTrailingCode(e.matricula, normalized)
-  );
-  if (empShort) return { kind: 'employee', item: empShort };
+  // 2. Fast shorthand lookup by trailing QR code number (e.g. "1004" -> "FUNC-1004", "2001" -> "MAQ-2001")
+  const empQrShort = state.employees.find((e) => matchesTrailingCode(e.qrCode, normalized));
+  if (empQrShort) return { kind: 'employee', item: empQrShort };
 
-  const maqShort = state.machines.find(
-    (m) =>
-      matchesTrailingCode(m.qrCode, normalized) ||
-      matchesTrailingCode(m.codigo, normalized)
-  );
-  if (maqShort) return { kind: 'machine', item: maqShort };
+  const maqQrShort = state.machines.find((m) => matchesTrailingCode(m.qrCode, normalized));
+  if (maqQrShort) return { kind: 'machine', item: maqQrShort };
 
   const visShort = state.visitors.find((v) => matchesTrailingCode(v.qrCode, normalized));
   if (visShort) return { kind: 'visitor', item: visShort };
 
   const partShort = state.parts.find((p) => matchesTrailingCode(p.qrCode, normalized));
   if (partShort) return { kind: 'part', item: partShort };
+
+  // 3. Fallback matches by employee registration (matrícula) or machine asset code suffix
+  const empMatExact = state.employees.find(
+    (e) => e.matricula.toUpperCase() === normalized
+  );
+  if (empMatExact) return { kind: 'employee', item: empMatExact };
+
+  const empMatShort = state.employees.find((e) => matchesTrailingCode(e.matricula, normalized));
+  if (empMatShort) return { kind: 'employee', item: empMatShort };
+
+  const maqCodeShort = state.machines.find((m) => matchesTrailingCode(m.codigo, normalized));
+  if (maqCodeShort) return { kind: 'machine', item: maqCodeShort };
 
   throw new Error(`Nenhum registro encontrado para o código "${trimmed}".`);
 }

@@ -497,7 +497,8 @@ export function PorteiroConsole({
                           {scanMatch.item.cargo} · {scanMatch.item.setor}
                         </p>
                         <p className="text-xs font-mono text-slate-500">
-                          {scanMatch.item.qrCode} · CPF {formatCpf(scanMatch.item.cpf)}
+                          {scanMatch.item.qrCode} · Mat. {scanMatch.item.matricula} · CPF{' '}
+                          {formatCpf(scanMatch.item.cpf)}
                         </p>
                         <p className="text-xs font-semibold pt-1">
                           Situação atual:{' '}
