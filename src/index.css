@@ -36,9 +36,14 @@
   100% { left: 100%; transform: translateX(-80%); }
 }
 
+/* Postura de caminhada firme (pés apoiados na barra, sem pular) */
 @keyframes walkStep {
-  0%, 100% { transform: translateY(0px) rotate(-2deg); }
-  50% { transform: translateY(-4px) rotate(2deg); }
+  0%, 100% {
+    transform: translateY(0px) rotate(3deg) scaleY(1);
+  }
+  50% {
+    transform: translateY(1.5px) rotate(6deg) scaleY(0.98);
+  }
 }
 
 .animate-splash-bar {
@@ -50,7 +55,9 @@
 }
 
 .animate-vigia-step {
-  animation: walkStep 0.45s ease-in-out infinite;
+  /* Ancora o movimento nos pés do personagem para ele não sair do chão */
+  transform-origin: bottom center;
+  animation: walkStep 0.7s ease-in-out infinite;
 }
 
 @media print {

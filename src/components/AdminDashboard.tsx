@@ -224,16 +224,111 @@ function wrapCanvasText(
   return lines;
 }
 
+const DEFAULT_TAG_LOGO_SRC =
+  '/assets/aistudio/47494c18-77e2-4d3c-8269-76ab7163c820_82364f6d.png';
+
 async function downloadBadgePng(
   badge: {
     title: string;
     subtitle: string;
     code: string;
     details: string[];
+    isTag?: boolean;
     photoBase64?: string;
   },
   branding: { nome: string; logoBase64: string },
 ): Promise<void> {
+  if (badge.isTag) {
+    const width = 800;
+    const pad = 56;
+    const maxLogoW = 520;
+    const maxLogoH = 160;
+    const qrSize = 620;
+    const gap = 36;
+
+    let logoImg: HTMLImageElement | null = null;
+    const logoSrc = branding.logoBase64 || DEFAULT_TAG_LOGO_SRC;
+    try {
+      logoImg = await loadImage(logoSrc);
+    } catch {
+      if (logoSrc !== DEFAULT_TAG_LOGO_SRC) {
+        try {
+          logoImg = await loadImage(DEFAULT_TAG_LOGO_SRC);
+        } catch {
+          logoImg = null;
+        }
+      }
+    }
+
+    const qrDataUrl = await QRCode.toDataURL(badge.code, {
+      width: 720,
+      margin: 1,
+      errorCorrectionLevel: 'H',
+      color: { dark: '#0f172a', light: '#ffffff' },
+    });
+    const qrImg = await loadImage(qrDataUrl);
+
+    let drawLogoW = 0;
+    let drawLogoH = 0;
+    if (logoImg) {
+      const scale = Math.min(1, maxLogoW / logoImg.width, maxLogoH / logoImg.height);
+      drawLogoW = logoImg.width * scale;
+      drawLogoH = logoImg.height * scale;
+    }
+
+    const height =
+      pad +
+      (logoImg ? drawLogoH + gap : 0) +
+      qrSize +
+      pad;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Navegador sem suporte a geração de imagem PNG.');
+    }
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, width, height);
+
+    let cursorY = pad;
+    if (logoImg) {
+      ctx.drawImage(
+        logoImg,
+        (width - drawLogoW) / 2,
+        cursorY,
+        drawLogoW,
+        drawLogoH,
+      );
+      cursorY += drawLogoH + gap;
+    }
+
+    ctx.drawImage(qrImg, (width - qrSize) / 2, cursorY, qrSize, qrSize);
+
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((result) => resolve(result), 'image/png'),
+    );
+    if (!blob) {
+      throw new Error('Não foi possível gerar o arquivo PNG da tag.');
+    }
+
+    const safeSlug = badge.code.replace(/[^a-zA-Z0-9_-]+/g, '-').toLowerCase() || 'tag';
+    const url = URL.createObjectURL(blob);
+    try {
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `tag-adesivo-${safeSlug}.png`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } finally {
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+    return;
+  }
+
   const width = 760;
   const padOuter = 36;
   const cardWidth = width - padOuter * 2;
@@ -567,6 +662,7 @@ export function AdminDashboard({
     code: string;
     details: string[];
     isEmployee?: boolean;
+    isTag?: boolean;
     photoBase64?: string;
   } | null>(null);
   const [downloadingBadgePng, setDownloadingBadgePng] = useState(false);
@@ -1077,11 +1173,16 @@ export function AdminDashboard({
     setDownloadingBadgePng(true);
     try {
       await downloadBadgePng(badgeModal, state.companyBranding);
-      notify('ok', 'Imagem PNG do crachá baixada — pronta para enviar no WhatsApp.');
+      notify(
+        'ok',
+        badgeModal.isTag
+          ? 'Adesivo PNG da tag (QR Code + Logo) baixado — pronto para enviar à gráfica.'
+          : 'Imagem PNG do crachá baixada — pronta para enviar no WhatsApp.',
+      );
     } catch (err) {
       notify(
         'err',
-        err instanceof Error ? err.message : 'Erro ao gerar imagem PNG do crachá.',
+        err instanceof Error ? err.message : 'Erro ao gerar imagem PNG.',
       );
     } finally {
       setDownloadingBadgePng(false);
@@ -2357,6 +2458,7 @@ export function AdminDashboard({
                                     subtitle: `${maq.codigo}${maq.marca ? ` · ${maq.marca}` : ''} · ${maq.categoria}`,
                                     code: maq.qrCode,
                                     details,
+                                    isTag: true,
                                   });
                                 }}
                                 className="px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50 border border-slate-200 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
@@ -2911,14 +3013,16 @@ export function AdminDashboard({
       {/* Printable QR Badge / Tag Modal */}
       {badgeModal && (
         <div
-          className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-950/60 print:static print:bg-white flex items-center justify-center p-4 print:p-0"
           role="dialog"
           aria-modal="true"
         >
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-sm p-6 space-y-4">
+          <div className="bg-white border border-slate-200 print:border-0 rounded-xl w-full max-w-sm p-6 print:p-0 space-y-4">
             <div className="flex items-start justify-between gap-4 no-print">
               <div>
-                <p className="text-xs font-medium text-slate-500">Credencial QR Code</p>
+                <p className="text-xs font-medium text-slate-500">
+                  {badgeModal.isTag ? 'Tag Adesivo QR Code (Gráfica)' : 'Credencial QR Code'}
+                </p>
                 <h3 className="text-base font-bold text-slate-900">{badgeModal.title}</h3>
               </div>
               <button
@@ -2930,47 +3034,62 @@ export function AdminDashboard({
               </button>
             </div>
 
-            <div className="border border-slate-200 rounded-xl p-5 flex flex-col items-center text-center bg-slate-50">
-              <div className="w-full bg-white/95 rounded-xl p-3 flex flex-col items-center justify-center shadow-sm border border-slate-200/80 mb-3">
-                {state.companyBranding.logoBase64 && (
-                  <img
-                    src={state.companyBranding.logoBase64}
-                    alt="Logo da Empresa"
-                    className="h-12 max-w-[180px] object-contain"
-                  />
-                )}
-                <span className="text-xs font-extrabold tracking-wider text-slate-900 uppercase mt-1">
-                  {state.companyBranding.nome || 'IDENTIFICAÇÃO FUNCIONAL'}
-                </span>
+            {badgeModal.isTag ? (
+              <div className="border border-slate-200 print:border-0 rounded-xl p-6 print:p-2 flex flex-col items-center justify-center gap-5 bg-white">
+                <img
+                  src={state.companyBranding.logoBase64 || DEFAULT_TAG_LOGO_SRC}
+                  alt="Logo"
+                  className="h-14 max-w-[220px] object-contain"
+                />
+                <QrCodeImage
+                  value={badgeModal.code}
+                  size={220}
+                  className="border-0 rounded-none"
+                />
               </div>
-              {badgeModal.isEmployee && (
-                <div className="w-24 h-32 mx-auto rounded-lg bg-slate-800 border-2 border-white shadow-md overflow-hidden flex items-center justify-center relative mb-3">
-                  {badgeModal.photoBase64 ? (
+            ) : (
+              <div className="border border-slate-200 rounded-xl p-5 flex flex-col items-center text-center bg-slate-50">
+                <div className="w-full bg-white/95 rounded-xl p-3 flex flex-col items-center justify-center shadow-sm border border-slate-200/80 mb-3">
+                  {state.companyBranding.logoBase64 && (
                     <img
-                      src={badgeModal.photoBase64}
-                      alt="Foto 3x4"
-                      className="w-full h-full object-cover"
+                      src={state.companyBranding.logoBase64}
+                      alt="Logo da Empresa"
+                      className="h-12 max-w-[180px] object-contain"
                     />
-                  ) : (
-                    <div className="flex flex-col items-center text-slate-400">
-                      <User className="w-10 h-10" />
-                      <span className="text-[9px] uppercase mt-1">Foto 3x4</span>
-                    </div>
                   )}
+                  <span className="text-xs font-extrabold tracking-wider text-slate-900 uppercase mt-1">
+                    {state.companyBranding.nome || 'IDENTIFICAÇÃO FUNCIONAL'}
+                  </span>
                 </div>
-              )}
-              <h4 className="text-base font-bold text-slate-900">{badgeModal.title}</h4>
-              <p className="text-xs text-slate-600 mb-4">{badgeModal.subtitle}</p>
-              <QrCodeImage value={badgeModal.code} size={180} />
-              <p className="font-mono text-sm font-bold text-slate-900 mt-3 tracking-wide">
-                {badgeModal.code}
-              </p>
-              <div className="mt-3 pt-3 border-t border-slate-200 w-full space-y-1 text-xs text-slate-600">
-                {badgeModal.details.map((line) => (
-                  <p key={line}>{line}</p>
-                ))}
+                {badgeModal.isEmployee && (
+                  <div className="w-24 h-32 mx-auto rounded-lg bg-slate-800 border-2 border-white shadow-md overflow-hidden flex items-center justify-center relative mb-3">
+                    {badgeModal.photoBase64 ? (
+                      <img
+                        src={badgeModal.photoBase64}
+                        alt="Foto 3x4"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex flex-col items-center text-slate-400">
+                        <User className="w-10 h-10" />
+                        <span className="text-[9px] uppercase mt-1">Foto 3x4</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+                <h4 className="text-base font-bold text-slate-900">{badgeModal.title}</h4>
+                <p className="text-xs text-slate-600 mb-4">{badgeModal.subtitle}</p>
+                <QrCodeImage value={badgeModal.code} size={180} />
+                <p className="font-mono text-sm font-bold text-slate-900 mt-3 tracking-wide">
+                  {badgeModal.code}
+                </p>
+                <div className="mt-3 pt-3 border-t border-slate-200 w-full space-y-1 text-xs text-slate-600">
+                  {badgeModal.details.map((line) => (
+                    <p key={line}>{line}</p>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
 
             <div className="flex flex-wrap gap-2 no-print">
               <button
@@ -2980,7 +3099,13 @@ export function AdminDashboard({
                 className="flex-1 min-w-[160px] py-2 px-3 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-sm font-semibold rounded-lg flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Download className="w-4 h-4" />
-                <span>{downloadingBadgePng ? 'Gerando...' : 'Baixar PNG (WhatsApp)'}</span>
+                <span>
+                  {downloadingBadgePng
+                    ? 'Gerando...'
+                    : badgeModal.isTag
+                    ? 'Baixar Adesivo PNG (Gráfica)'
+                    : 'Baixar PNG (WhatsApp)'}
+                </span>
               </button>
               <button
                 type="button"
