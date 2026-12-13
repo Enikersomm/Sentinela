@@ -300,7 +300,7 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'cpf', 'role', 'ativo', 'updatedAt'])
         && isAdmin();
 
-      allow delete: if false;
+      allow delete: if isSignedIn() && isValidId(uid) && uid != request.auth.uid && isAdmin();
     }
 
     // Operator Invites (PII isolated: admin or invited verified Google email owner)

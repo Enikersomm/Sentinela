@@ -34,6 +34,7 @@ import type {
   Machine,
   OperatorInvite,
   OperatorRecord,
+  PartRelease,
   Visitor,
 } from '../types';
 import {
@@ -45,11 +46,19 @@ import {
   createVisitorFs,
   deleteEmployeeFs,
   deleteMachineFs,
+  deleteOperatorFs,
   deleteOperatorInviteFs,
+  deletePartReleaseFs,
+  deleteVisitorFs,
   saveCompanyBrandingFs,
   seedDemoDataFs,
   toggleOperatorActiveFs,
   updateEmployeeFs,
+  updateMachineFs,
+  updateOperatorFs,
+  updateOperatorInviteFs,
+  updatePartReleaseFs,
+  updateVisitorFs,
 } from '../lib/firestoreService';
 import { formatCpf, formatDateTime, formatTime } from '../lib/format';
 import {
@@ -683,6 +692,22 @@ export function AdminDashboard({
     obraPadrao: '',
     responsavel: '',
   });
+  const [editingMachine, setEditingMachine] = useState<Machine | null>(null);
+  const [editMaqForm, setEditMaqForm] = useState({
+    tipo: 'maquina' as PatrimonioTipo,
+    modoManual: false,
+    tipoEquipamento: '',
+    tipoEquipamentoManual: '',
+    codigo: '',
+    marca: '',
+    marcaManual: '',
+    modelo: '',
+    placa: '',
+    horimetro: '',
+    obraPadrao: '',
+    responsavel: '',
+  });
+  const [deletingMachine, setDeletingMachine] = useState<Machine | null>(null);
 
   // Parts / NF form
   const [partSearch, setPartSearch] = useState('');
@@ -693,6 +718,15 @@ export function AdminDashboard({
     destino: '',
     observacao: '',
   });
+  const [editingPart, setEditingPart] = useState<PartRelease | null>(null);
+  const [editPartForm, setEditPartForm] = useState({
+    nf: '',
+    descricao: '',
+    quantidade: '',
+    destino: '',
+    observacao: '',
+  });
+  const [deletingPart, setDeletingPart] = useState<PartRelease | null>(null);
 
   // Visitors form
   const [visSearch, setVisSearch] = useState('');
@@ -705,6 +739,17 @@ export function AdminDashboard({
     placa: '',
     dataPrevista: 'Hoje',
   });
+  const [editingVisitor, setEditingVisitor] = useState<Visitor | null>(null);
+  const [editVisForm, setEditVisForm] = useState({
+    nome: '',
+    documento: '',
+    empresa: '',
+    motivo: '',
+    responsavel: '',
+    placa: '',
+    dataPrevista: 'Hoje',
+  });
+  const [deletingVisitor, setDeletingVisitor] = useState<Visitor | null>(null);
 
   // Operators form (Credentials or Google Invite)
   const [opAuthMethod, setOpAuthMethod] = useState<'credentials' | 'google'>('credentials');
@@ -715,6 +760,20 @@ export function AdminDashboard({
     senha: '',
     role: 'porteiro' as 'admin' | 'porteiro',
   });
+  const [editingOperator, setEditingOperator] = useState<OperatorRecord | null>(null);
+  const [editOpForm, setEditOpForm] = useState({
+    nome: '',
+    cpf: '',
+    role: 'porteiro' as 'admin' | 'porteiro',
+  });
+  const [deletingOperator, setDeletingOperator] = useState<OperatorRecord | null>(null);
+  const [editingInvite, setEditingInvite] = useState<OperatorInvite | null>(null);
+  const [editInvForm, setEditInvForm] = useState({
+    nome: '',
+    cpf: '',
+    role: 'porteiro' as 'admin' | 'porteiro',
+  });
+  const [deletingInvite, setDeletingInvite] = useState<OperatorInvite | null>(null);
 
   const stats = useMemo(() => {
     const funcDentro = state.employees.filter((e) => e.status === 'dentro').length;
@@ -1156,10 +1215,91 @@ export function AdminDashboard({
     }
   }
 
+  function openEditMachine(maq: Machine) {
+    const knownTipos = Object.values(TIPOS_FROTA).flat();
+    const knownMarcas = Object.values(MARCAS_FROTA).flat();
+    const tipoPat = getTipoPatrimonioFromMachine(maq);
+    const hasKnownTipo = knownTipos.includes(maq.categoria);
+    const hasKnownMarca = Boolean(maq.marca && knownMarcas.includes(maq.marca));
+    const prefix = maq.marca ? `${maq.marca} - ` : '';
+    const modeloVal =
+      prefix && maq.nome.startsWith(prefix) ? maq.nome.slice(prefix.length) : maq.nome;
+
+    setEditMaqForm({
+      tipo: tipoPat,
+      modoManual: !hasKnownTipo || (Boolean(maq.marca) && !hasKnownMarca),
+      tipoEquipamento: hasKnownTipo ? maq.categoria : '__manual__',
+      tipoEquipamentoManual: hasKnownTipo ? '' : maq.categoria,
+      codigo: maq.codigo,
+      marca: hasKnownMarca ? maq.marca || '' : maq.marca ? '__manual__' : '',
+      marcaManual: hasKnownMarca ? '' : maq.marca || '',
+      modelo: modeloVal,
+      placa: maq.placa === 'S/ Placa' ? '' : maq.placa,
+      horimetro: maq.horimetro,
+      obraPadrao: maq.obraPadrao,
+      responsavel: maq.responsavel || '',
+    });
+    setEditingMachine(maq);
+  }
+
+  async function handleUpdateMachine(e: FormEvent) {
+    e.preventDefault();
+    if (!editingMachine) return;
+    const isManualTipo = editMaqForm.modoManual || editMaqForm.tipoEquipamento === '__manual__';
+    const isManualMarca = editMaqForm.modoManual || editMaqForm.marca === '__manual__';
+    const tipoEquipamentoEfetivo = (
+      isManualTipo ? editMaqForm.tipoEquipamentoManual : editMaqForm.tipoEquipamento
+    ).trim();
+    const marcaSelecionada = (
+      isManualMarca ? editMaqForm.marcaManual : editMaqForm.marca
+    ).trim();
+    const modeloDigitado = editMaqForm.modelo.trim();
+    const codigoDigitado = editMaqForm.codigo.trim();
+
+    if (codigoDigitado.length < 2 || tipoEquipamentoEfetivo.length < 2 || modeloDigitado.length < 2) {
+      notify('err', 'Preencha patrimônio/código, tipo e modelo (mínimo 2 caracteres).');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const nomeEquipamento = marcaSelecionada
+        ? `${marcaSelecionada} - ${modeloDigitado}`
+        : modeloDigitado;
+      const rawReading = editMaqForm.horimetro.trim();
+      let formattedReading = rawReading;
+      if (rawReading) {
+        if (editMaqForm.tipo === 'maquina' && !/[a-zA-Z]/.test(rawReading)) {
+          formattedReading = `${rawReading} h`;
+        } else if (editMaqForm.tipo === 'frota' && !/[a-zA-Z]/.test(rawReading)) {
+          formattedReading = `${rawReading} km`;
+        }
+      }
+
+      await updateMachineFs(user, state.machines, editingMachine, {
+        codigo: codigoDigitado,
+        nome: nomeEquipamento,
+        placa: editMaqForm.tipo === 'frota' ? editMaqForm.placa : 'S/ Placa',
+        categoria: tipoEquipamentoEfetivo,
+        marca: marcaSelecionada,
+        responsavel: editMaqForm.responsavel,
+        obraPadrao: editMaqForm.obraPadrao,
+        horimetro: formattedReading,
+      });
+      setEditingMachine(null);
+      notify('ok', `Cadastro de ${codigoDigitado.toUpperCase()} atualizado com sucesso.`);
+    } catch (err) {
+      handleActionError(err, 'Erro ao atualizar equipamento.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   async function handleDeleteMachine(maq: Machine) {
     setSubmitting(true);
     try {
       await deleteMachineFs(user, maq);
+      setDeletingMachine(null);
       notify('ok', `${maq.codigo} removido da frota ativa.`);
     } catch (err) {
       handleActionError(err, 'Erro ao remover equipamento.');
@@ -1203,6 +1343,46 @@ export function AdminDashboard({
     }
   }
 
+  function openEditPart(part: PartRelease) {
+    setEditPartForm({
+      nf: part.nf,
+      descricao: part.descricao,
+      quantidade: part.quantidade,
+      destino: part.destino,
+      observacao: part.observacao || '',
+    });
+    setEditingPart(part);
+  }
+
+  async function handleUpdatePart(e: FormEvent) {
+    e.preventDefault();
+    if (!editingPart) return;
+    setSubmitting(true);
+    try {
+      await updatePartReleaseFs(user, editingPart, editPartForm);
+      const nfLabel = editPartForm.nf.trim().toUpperCase() || editingPart.nf;
+      setEditingPart(null);
+      notify('ok', `Guia ${nfLabel} atualizada com sucesso.`);
+    } catch (err) {
+      handleActionError(err, 'Erro ao atualizar guia de peças.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleDeletePart(part: PartRelease) {
+    setSubmitting(true);
+    try {
+      await deletePartReleaseFs(user, part);
+      setDeletingPart(null);
+      notify('ok', `Guia ${part.nf} excluída.`);
+    } catch (err) {
+      handleActionError(err, 'Erro ao excluir guia de peças.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   async function handleCreateVisitor(e: FormEvent) {
     e.preventDefault();
     setSubmitting(true);
@@ -1220,6 +1400,48 @@ export function AdminDashboard({
       notify('ok', 'Terceiro pré-cadastrado e liberado para entrada na portaria.');
     } catch (err) {
       handleActionError(err, 'Erro ao pré-cadastrar terceiro.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  function openEditVisitor(visitor: Visitor) {
+    setEditVisForm({
+      nome: visitor.nome,
+      documento: visitor.documento,
+      empresa: visitor.empresa,
+      motivo: visitor.motivo,
+      responsavel: visitor.responsavel,
+      placa: visitor.placa || '',
+      dataPrevista: visitor.dataPrevista || 'Hoje',
+    });
+    setEditingVisitor(visitor);
+  }
+
+  async function handleUpdateVisitor(e: FormEvent) {
+    e.preventDefault();
+    if (!editingVisitor) return;
+    setSubmitting(true);
+    try {
+      await updateVisitorFs(user, editingVisitor, editVisForm);
+      const visName = editVisForm.nome.trim() || editingVisitor.nome;
+      setEditingVisitor(null);
+      notify('ok', `Cadastro de ${visName} atualizado com sucesso.`);
+    } catch (err) {
+      handleActionError(err, 'Erro ao atualizar cadastro do terceiro.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleDeleteVisitor(visitor: Visitor) {
+    setSubmitting(true);
+    try {
+      await deleteVisitorFs(user, visitor);
+      setDeletingVisitor(null);
+      notify('ok', `Cadastro de ${visitor.nome} excluído.`);
+    } catch (err) {
+      handleActionError(err, 'Erro ao excluir terceiro.');
     } finally {
       setSubmitting(false);
     }
@@ -1248,13 +1470,76 @@ export function AdminDashboard({
     }
   }
 
+  function openEditInvite(invite: OperatorInvite) {
+    setEditInvForm({
+      nome: invite.nome,
+      cpf: invite.cpf || '',
+      role: invite.role,
+    });
+    setEditingInvite(invite);
+  }
+
+  async function handleUpdateInvite(e: FormEvent) {
+    e.preventDefault();
+    if (!editingInvite) return;
+    setSubmitting(true);
+    try {
+      await updateOperatorInviteFs(user, state.invites, editingInvite, editInvForm);
+      setEditingInvite(null);
+      notify('ok', 'Autorização Google atualizada com sucesso.');
+    } catch (err) {
+      handleActionError(err, 'Erro ao atualizar autorização Google.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   async function handleDeleteInvite(invite: OperatorInvite) {
     setSubmitting(true);
     try {
       await deleteOperatorInviteFs(user, invite);
+      setDeletingInvite(null);
       notify('ok', `Convite de ${invite.email} removido.`);
     } catch (err) {
       handleActionError(err, 'Erro ao remover convite.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  function openEditOperator(op: OperatorRecord) {
+    setEditOpForm({
+      nome: op.nome,
+      cpf: op.cpf || '',
+      role: op.role,
+    });
+    setEditingOperator(op);
+  }
+
+  async function handleUpdateOperator(e: FormEvent) {
+    e.preventDefault();
+    if (!editingOperator) return;
+    setSubmitting(true);
+    try {
+      await updateOperatorFs(user, state.operators, editingOperator, editOpForm);
+      const updatedName = editOpForm.nome.trim() || editingOperator.nome;
+      setEditingOperator(null);
+      notify('ok', `Operador ${updatedName} atualizado com sucesso.`);
+    } catch (err) {
+      handleActionError(err, 'Erro ao atualizar operador.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleDeleteOperator(op: OperatorRecord) {
+    setSubmitting(true);
+    try {
+      await deleteOperatorFs(user, op, state.activeGuard);
+      setDeletingOperator(null);
+      notify('ok', `Operador ${op.nome} excluído do sistema.`);
+    } catch (err) {
+      handleActionError(err, 'Erro ao excluir operador.');
     } finally {
       setSubmitting(false);
     }
@@ -2468,11 +2753,21 @@ export function AdminDashboard({
                               </button>
                               <button
                                 type="button"
-                                onClick={() => handleDeleteMachine(maq)}
-                                title="Baixar patrimônio"
-                                className="p-1.5 text-slate-400 hover:text-red-600 rounded-lg cursor-pointer"
+                                onClick={() => openEditMachine(maq)}
+                                title="Editar equipamento"
+                                className="px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 border border-slate-200 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
                               >
-                                <Trash2 className="w-4 h-4" />
+                                <Pencil className="w-3.5 h-3.5" />
+                                <span>Editar</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeletingMachine(maq)}
+                                title="Excluir equipamento"
+                                className="px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 border border-slate-200 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Excluir</span>
                               </button>
                             </div>
                           </td>
@@ -2572,6 +2867,7 @@ export function AdminDashboard({
                         <th className="py-2.5 px-4">Material e Quantidade</th>
                         <th className="py-2.5 px-4">Destino / Autorização</th>
                         <th className="py-2.5 px-4">Conferência na Portaria</th>
+                        <th className="py-2.5 px-4 text-right">Ações</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 text-sm">
@@ -2610,6 +2906,28 @@ export function AdminDashboard({
                                 Aguardando conferência na guarita
                               </span>
                             )}
+                          </td>
+                          <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => openEditPart(p)}
+                                title="Editar guia de peças"
+                                className="px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 border border-slate-200 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                                <span>Editar</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeletingPart(p)}
+                                title="Excluir guia de peças"
+                                className="px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 border border-slate-200 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Excluir</span>
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -2754,14 +3072,34 @@ export function AdminDashboard({
                             )}
                           </td>
                           <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                            <button
-                              type="button"
-                              onClick={() => openVisitorPass(v)}
-                              className="px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50 border border-slate-200 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
-                            >
-                              <QrCode className="w-3.5 h-3.5" />
-                              <span>Ver QR</span>
-                            </button>
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => openVisitorPass(v)}
+                                className="px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50 border border-slate-200 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <QrCode className="w-3.5 h-3.5" />
+                                <span>Ver QR</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openEditVisitor(v)}
+                                title="Editar terceiro"
+                                className="px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 border border-slate-200 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                                <span>Editar</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeletingVisitor(v)}
+                                title="Excluir terceiro"
+                                className="px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 border border-slate-200 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Excluir</span>
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -2939,18 +3277,42 @@ export function AdminDashboard({
                               </span>
                             </td>
                             <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                              {op.id === user.id ? (
-                                <span className="text-xs text-slate-400">Sessão atual</span>
-                              ) : (
+                              <div className="inline-flex items-center gap-1.5">
+                                {op.id === user.id ? (
+                                  <span className="text-xs text-slate-400 mr-1">Sessão atual</span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={submitting}
+                                    onClick={() => handleToggleOperator(op)}
+                                    className="px-3 py-1.5 text-xs font-medium border border-slate-300 hover:bg-slate-50 rounded-lg text-slate-700 cursor-pointer"
+                                  >
+                                    {op.ativo ? 'Desativar' : 'Reativar'}
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   disabled={submitting}
-                                  onClick={() => handleToggleOperator(op)}
-                                  className="px-3 py-1.5 text-xs font-medium border border-slate-300 hover:bg-slate-50 rounded-lg text-slate-700 cursor-pointer"
+                                  onClick={() => openEditOperator(op)}
+                                  title="Editar operador"
+                                  className="px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 border border-slate-200 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
                                 >
-                                  {op.ativo ? 'Desativar' : 'Reativar'}
+                                  <Pencil className="w-3.5 h-3.5" />
+                                  <span>Editar</span>
                                 </button>
-                              )}
+                                {op.id !== user.id && (
+                                  <button
+                                    type="button"
+                                    disabled={submitting}
+                                    onClick={() => setDeletingOperator(op)}
+                                    title="Excluir operador"
+                                    className="px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 border border-slate-200 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <span>Excluir</span>
+                                  </button>
+                                )}
+                              </div>
                             </td>
                           </tr>
                         );
@@ -2988,15 +3350,28 @@ export function AdminDashboard({
                               {inv.role === 'admin' ? 'RH / Administração' : 'Porteiro / Vigia'}
                             </td>
                             <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                              <button
-                                type="button"
-                                disabled={submitting}
-                                onClick={() => handleDeleteInvite(inv)}
-                                title="Remover autorização"
-                                className="p-1.5 text-slate-400 hover:text-red-600 rounded-lg cursor-pointer"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={submitting}
+                                  onClick={() => openEditInvite(inv)}
+                                  title="Editar autorização"
+                                  className="px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 border border-slate-200 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                  <span>Editar</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={submitting}
+                                  onClick={() => setDeletingInvite(inv)}
+                                  title="Excluir autorização"
+                                  className="px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 border border-slate-200 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Excluir</span>
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         ))}
@@ -3494,6 +3869,1037 @@ export function AdminDashboard({
                 type="button"
                 disabled={submitting}
                 onClick={() => setDeletingEmployee(null)}
+                className="py-2 px-4 border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-medium rounded-lg cursor-pointer"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Edit Machine Modal */}
+      {editingMachine && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4 no-print"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-medium text-slate-500 font-mono">
+                  {editingMachine.qrCode}
+                </p>
+                <h3 className="text-base font-bold text-slate-900">
+                  Editar veículo / máquina
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingMachine(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex p-1 bg-slate-100 border border-slate-200 rounded-lg">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setEditMaqForm((prev) => ({
+                      ...prev,
+                      tipo: 'maquina',
+                      placa: '',
+                    }))
+                  }
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                    editMaqForm.tipo === 'maquina'
+                      ? 'bg-blue-600 text-white shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Máquina (Horímetro)
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setEditMaqForm((prev) => ({
+                      ...prev,
+                      tipo: 'frota',
+                    }))
+                  }
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                    editMaqForm.tipo === 'frota'
+                      ? 'bg-slate-900 text-white shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Frota (KM + Placa)
+                </button>
+              </div>
+            </div>
+
+            <form onSubmit={handleUpdateMachine} className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    Nº Patrimônio / Código
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    minLength={2}
+                    maxLength={30}
+                    value={editMaqForm.codigo}
+                    onChange={(e) =>
+                      setEditMaqForm({ ...editMaqForm, codigo: e.target.value.toUpperCase() })
+                    }
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono uppercase focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    {editMaqForm.tipo === 'maquina' ? 'Horímetro' : 'Quilometragem / KM'}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editMaqForm.horimetro}
+                    onChange={(e) => setEditMaqForm({ ...editMaqForm, horimetro: e.target.value })}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  Tipo de Máquina / Veículo
+                </label>
+                {editMaqForm.modoManual || editMaqForm.tipoEquipamento === '__manual__' ? (
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      required
+                      maxLength={80}
+                      value={editMaqForm.tipoEquipamentoManual}
+                      onChange={(e) =>
+                        setEditMaqForm({ ...editMaqForm, tipoEquipamentoManual: e.target.value })
+                      }
+                      className="flex-1 px-3 py-2 text-sm border border-amber-300 bg-amber-50/40 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditMaqForm({
+                          ...editMaqForm,
+                          modoManual: false,
+                          tipoEquipamento: '',
+                          tipoEquipamentoManual: '',
+                        })
+                      }
+                      className="px-2.5 py-2 text-xs font-medium border border-slate-300 rounded-lg bg-white cursor-pointer"
+                    >
+                      Lista
+                    </button>
+                  </div>
+                ) : (
+                  <select
+                    required
+                    value={editMaqForm.tipoEquipamento}
+                    onChange={(e) => {
+                      const nextEquip = e.target.value;
+                      if (nextEquip === '__manual__') {
+                        setEditMaqForm({ ...editMaqForm, tipoEquipamento: '__manual__' });
+                        return;
+                      }
+                      const nextTipo = nextEquip
+                        ? getTipoPatrimonioByCategoria(nextEquip)
+                        : editMaqForm.tipo;
+                      setEditMaqForm({
+                        ...editMaqForm,
+                        tipoEquipamento: nextEquip,
+                        tipo: nextTipo,
+                        placa: nextTipo === 'maquina' ? '' : editMaqForm.placa,
+                      });
+                    }}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  >
+                    <option value="">Selecione o Tipo...</option>
+                    {Object.entries(TIPOS_FROTA).map(([grupo, itens]) => (
+                      <optgroup key={grupo} label={grupo}>
+                        {itens.map((item) => (
+                          <option key={`${grupo}-${item}`} value={item}>
+                            {item}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
+                    <option value="__manual__">+ Outro (Digitar manualmente...)</option>
+                  </select>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    Marca / Fabricante
+                  </label>
+                  {editMaqForm.modoManual || editMaqForm.marca === '__manual__' ? (
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        maxLength={60}
+                        placeholder="Marca (Opcional)"
+                        value={editMaqForm.marcaManual}
+                        onChange={(e) =>
+                          setEditMaqForm({ ...editMaqForm, marcaManual: e.target.value })
+                        }
+                        className="flex-1 min-w-0 px-3 py-2 text-sm border border-amber-300 bg-amber-50/40 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditMaqForm({
+                            ...editMaqForm,
+                            modoManual: false,
+                            marca: '',
+                            marcaManual: '',
+                          })
+                        }
+                        className="px-2.5 py-2 text-xs font-medium border border-slate-300 rounded-lg bg-white cursor-pointer"
+                      >
+                        Lista
+                      </button>
+                    </div>
+                  ) : (
+                    <select
+                      value={editMaqForm.marca}
+                      onChange={(e) =>
+                        setEditMaqForm({ ...editMaqForm, marca: e.target.value })
+                      }
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    >
+                      <option value="">Sem marca</option>
+                      {Object.entries(MARCAS_FROTA).map(([grupo, itens]) => (
+                        <optgroup key={grupo} label={grupo}>
+                          {itens.map((marca) => (
+                            <option key={`${grupo}-${marca}`} value={marca}>
+                              {marca}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
+                      <option value="__manual__">+ Outra marca...</option>
+                    </select>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    Modelo / Equipamento
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editMaqForm.modelo}
+                    onChange={(e) => setEditMaqForm({ ...editMaqForm, modelo: e.target.value })}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+              </div>
+
+              {editMaqForm.tipo === 'frota' && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    Placa do veículo
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="ABC-1D23"
+                    value={editMaqForm.placa}
+                    onChange={(e) =>
+                      setEditMaqForm({ ...editMaqForm, placa: e.target.value.toUpperCase() })
+                    }
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono uppercase focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    Responsável (Opcional)
+                  </label>
+                  <select
+                    value={editMaqForm.responsavel}
+                    onChange={(e) =>
+                      setEditMaqForm({ ...editMaqForm, responsavel: e.target.value })
+                    }
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  >
+                    <option value="">Sem responsável fixo</option>
+                    {sortedEmployees.map((emp) => (
+                      <option key={emp.id} value={emp.nome}>
+                        {emp.nome} · {emp.cargo}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    Obra / Destino padrão
+                  </label>
+                  <input
+                    type="text"
+                    value={editMaqForm.obraPadrao}
+                    onChange={(e) =>
+                      setEditMaqForm({ ...editMaqForm, obraPadrao: e.target.value })
+                    }
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+              </div>
+
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="flex-1 py-2 px-4 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-medium rounded-lg cursor-pointer"
+                >
+                  {submitting ? 'Salvando...' : 'Salvar alterações'}
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => setEditingMachine(null)}
+                  className="py-2 px-4 border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-medium rounded-lg cursor-pointer"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Machine Confirmation Modal */}
+      {deletingMachine && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4 no-print"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md p-6 space-y-4">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold text-red-700">Confirmar exclusão</p>
+                <h3 className="text-base font-bold text-slate-900">Excluir patrimônio</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeletingMachine(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 text-sm space-y-1">
+              <p className="font-semibold text-slate-900">{deletingMachine.nome}</p>
+              <p className="text-xs text-slate-600 font-mono">
+                {deletingMachine.codigo} · {deletingMachine.qrCode}
+              </p>
+              <p className="text-xs text-slate-500">{deletingMachine.categoria}</p>
+            </div>
+            <p className="text-xs text-slate-600">
+              Esta ação remove o equipamento/veículo da frota ativa e invalida a Tag QR na guarita. O histórico de auditoria será preservado.
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => handleDeleteMachine(deletingMachine)}
+                className="flex-1 py-2 px-4 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-sm font-medium rounded-lg cursor-pointer"
+              >
+                {submitting ? 'Excluindo...' : 'Excluir permanentemente'}
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => setDeletingMachine(null)}
+                className="py-2 px-4 border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-medium rounded-lg cursor-pointer"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Part Release Modal */}
+      {editingPart && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4 no-print"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg p-6 space-y-4">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-medium text-slate-500 font-mono">
+                  {editingPart.qrCode}
+                </p>
+                <h3 className="text-base font-bold text-slate-900">
+                  Editar liberação de peças / NF
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingPart(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleUpdatePart} className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    Número NF / Romaneio
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editPartForm.nf}
+                    onChange={(e) => setEditPartForm({ ...editPartForm, nf: e.target.value })}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    Quantidade / Volumes
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editPartForm.quantidade}
+                    onChange={(e) =>
+                      setEditPartForm({ ...editPartForm, quantidade: e.target.value })
+                    }
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  Descrição das peças / materiais
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editPartForm.descricao}
+                  onChange={(e) =>
+                    setEditPartForm({ ...editPartForm, descricao: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  Destino / Obra / Transportadora
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editPartForm.destino}
+                  onChange={(e) => setEditPartForm({ ...editPartForm, destino: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  Observações para a guarita
+                </label>
+                <input
+                  type="text"
+                  value={editPartForm.observacao}
+                  onChange={(e) =>
+                    setEditPartForm({ ...editPartForm, observacao: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="flex-1 py-2 px-4 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-medium rounded-lg cursor-pointer"
+                >
+                  {submitting ? 'Salvando...' : 'Salvar alterações'}
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => setEditingPart(null)}
+                  className="py-2 px-4 border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-medium rounded-lg cursor-pointer"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Part Confirmation Modal */}
+      {deletingPart && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4 no-print"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md p-6 space-y-4">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold text-red-700">Confirmar exclusão</p>
+                <h3 className="text-base font-bold text-slate-900">Excluir guia de peças / NF</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeletingPart(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 text-sm space-y-1">
+              <p className="font-semibold text-slate-900">{deletingPart.descricao}</p>
+              <p className="text-xs text-slate-600 font-mono">
+                {deletingPart.nf} · {deletingPart.qrCode}
+              </p>
+              <p className="text-xs text-slate-500">
+                {deletingPart.quantidade} · {deletingPart.destino}
+              </p>
+            </div>
+            <p className="text-xs text-slate-600">
+              Esta ação remove a guia de liberação da listagem. O registro na auditoria será preservado.
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => handleDeletePart(deletingPart)}
+                className="flex-1 py-2 px-4 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-sm font-medium rounded-lg cursor-pointer"
+              >
+                {submitting ? 'Excluindo...' : 'Excluir permanentemente'}
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => setDeletingPart(null)}
+                className="py-2 px-4 border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-medium rounded-lg cursor-pointer"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Visitor Modal */}
+      {editingVisitor && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4 no-print"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg p-6 space-y-4">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-medium text-slate-500 font-mono">
+                  {editingVisitor.qrCode}
+                </p>
+                <h3 className="text-base font-bold text-slate-900">
+                  Editar visitante / terceiro
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingVisitor(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleUpdateVisitor} className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  Nome completo
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editVisForm.nome}
+                  onChange={(e) => setEditVisForm({ ...editVisForm, nome: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    CPF ou RG
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editVisForm.documento}
+                    onChange={(e) =>
+                      setEditVisForm({ ...editVisForm, documento: e.target.value })
+                    }
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    Empresa terceirizada
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editVisForm.empresa}
+                    onChange={(e) => setEditVisForm({ ...editVisForm, empresa: e.target.value })}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  Motivo / Setor a visitar
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editVisForm.motivo}
+                  onChange={(e) => setEditVisForm({ ...editVisForm, motivo: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    Responsável interno
+                  </label>
+                  <input
+                    type="text"
+                    value={editVisForm.responsavel}
+                    onChange={(e) =>
+                      setEditVisForm({ ...editVisForm, responsavel: e.target.value })
+                    }
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    Placa (opcional)
+                  </label>
+                  <input
+                    type="text"
+                    value={editVisForm.placa}
+                    onChange={(e) =>
+                      setEditVisForm({ ...editVisForm, placa: e.target.value.toUpperCase() })
+                    }
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono uppercase focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    Data prevista
+                  </label>
+                  <input
+                    type="text"
+                    value={editVisForm.dataPrevista}
+                    onChange={(e) =>
+                      setEditVisForm({ ...editVisForm, dataPrevista: e.target.value })
+                    }
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+              </div>
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="flex-1 py-2 px-4 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-medium rounded-lg cursor-pointer"
+                >
+                  {submitting ? 'Salvando...' : 'Salvar alterações'}
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => setEditingVisitor(null)}
+                  className="py-2 px-4 border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-medium rounded-lg cursor-pointer"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Visitor Confirmation Modal */}
+      {deletingVisitor && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4 no-print"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md p-6 space-y-4">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold text-red-700">Confirmar exclusão</p>
+                <h3 className="text-base font-bold text-slate-900">
+                  Excluir visitante / terceiro
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeletingVisitor(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 text-sm space-y-1">
+              <p className="font-semibold text-slate-900">{deletingVisitor.nome}</p>
+              <p className="text-xs text-slate-600 font-mono">
+                {deletingVisitor.qrCode} · Doc. {deletingVisitor.documento}
+              </p>
+              <p className="text-xs text-slate-500">{deletingVisitor.empresa}</p>
+            </div>
+            <p className="text-xs text-slate-600">
+              Esta ação remove o cadastro e invalida o passe QR na guarita. O histórico na auditoria será preservado.
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => handleDeleteVisitor(deletingVisitor)}
+                className="flex-1 py-2 px-4 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-sm font-medium rounded-lg cursor-pointer"
+              >
+                {submitting ? 'Excluindo...' : 'Excluir permanentemente'}
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => setDeletingVisitor(null)}
+                className="py-2 px-4 border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-medium rounded-lg cursor-pointer"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Operator Modal */}
+      {editingOperator && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4 no-print"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md p-6 space-y-4">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-medium text-slate-500 font-mono">
+                  {editingOperator.email.endsWith('@guarita.sentinela.app')
+                    ? 'Acesso via CPF + Senha'
+                    : editingOperator.email}
+                </p>
+                <h3 className="text-base font-bold text-slate-900">Editar operador</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingOperator(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleUpdateOperator} className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  Nome completo
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editOpForm.nome}
+                  onChange={(e) => setEditOpForm({ ...editOpForm, nome: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  CPF (11 dígitos)
+                </label>
+                <input
+                  type="text"
+                  maxLength={11}
+                  inputMode="numeric"
+                  placeholder="Opcional se usar e-mail"
+                  value={editOpForm.cpf}
+                  onChange={(e) =>
+                    setEditOpForm({
+                      ...editOpForm,
+                      cpf: e.target.value.replace(/\D/g, '').slice(0, 11),
+                    })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  Perfil de acesso
+                </label>
+                <select
+                  disabled={editingOperator.id === user.id}
+                  value={editOpForm.role}
+                  onChange={(e) =>
+                    setEditOpForm({
+                      ...editOpForm,
+                      role: e.target.value === 'admin' ? 'admin' : 'porteiro',
+                    })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white disabled:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                >
+                  <option value="porteiro">Porteiro / Vigia (Modo Guarita)</option>
+                  <option value="admin">RH / Administração</option>
+                </select>
+              </div>
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="flex-1 py-2 px-4 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-medium rounded-lg cursor-pointer"
+                >
+                  {submitting ? 'Salvando...' : 'Salvar alterações'}
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => setEditingOperator(null)}
+                  className="py-2 px-4 border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-medium rounded-lg cursor-pointer"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Operator Confirmation Modal */}
+      {deletingOperator && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4 no-print"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md p-6 space-y-4">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold text-red-700">Confirmar exclusão</p>
+                <h3 className="text-base font-bold text-slate-900">Excluir operador</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeletingOperator(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 text-sm space-y-1">
+              <p className="font-semibold text-slate-900">{deletingOperator.nome}</p>
+              <p className="text-xs text-slate-600 font-mono">
+                {deletingOperator.cpf ? `CPF ${formatCpf(deletingOperator.cpf)} · ` : ''}
+                {deletingOperator.email}
+              </p>
+              <p className="text-xs text-slate-500">
+                {deletingOperator.role === 'admin' ? 'RH / Administração' : 'Porteiro / Vigia'}
+              </p>
+            </div>
+            <p className="text-xs text-slate-600">
+              Esta ação revoga imediatamente o acesso deste operador ao sistema. O histórico na auditoria será preservado.
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => handleDeleteOperator(deletingOperator)}
+                className="flex-1 py-2 px-4 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-sm font-medium rounded-lg cursor-pointer"
+              >
+                {submitting ? 'Excluindo...' : 'Excluir permanentemente'}
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => setDeletingOperator(null)}
+                className="py-2 px-4 border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-medium rounded-lg cursor-pointer"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Google Invite Modal */}
+      {editingInvite && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4 no-print"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md p-6 space-y-4">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-medium text-slate-500 font-mono">
+                  {editingInvite.email}
+                </p>
+                <h3 className="text-base font-bold text-slate-900">
+                  Editar autorização Google
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingInvite(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleUpdateInvite} className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  Nome completo
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editInvForm.nome}
+                  onChange={(e) => setEditInvForm({ ...editInvForm, nome: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  CPF (opcional, 11 dígitos)
+                </label>
+                <input
+                  type="text"
+                  maxLength={11}
+                  inputMode="numeric"
+                  value={editInvForm.cpf}
+                  onChange={(e) =>
+                    setEditInvForm({
+                      ...editInvForm,
+                      cpf: e.target.value.replace(/\D/g, '').slice(0, 11),
+                    })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  Perfil de acesso
+                </label>
+                <select
+                  value={editInvForm.role}
+                  onChange={(e) =>
+                    setEditInvForm({
+                      ...editInvForm,
+                      role: e.target.value === 'admin' ? 'admin' : 'porteiro',
+                    })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                >
+                  <option value="porteiro">Porteiro / Vigia (Modo Guarita)</option>
+                  <option value="admin">RH / Administração</option>
+                </select>
+              </div>
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="flex-1 py-2 px-4 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-medium rounded-lg cursor-pointer"
+                >
+                  {submitting ? 'Salvando...' : 'Salvar alterações'}
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => setEditingInvite(null)}
+                  className="py-2 px-4 border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-medium rounded-lg cursor-pointer"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Google Invite Confirmation Modal */}
+      {deletingInvite && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4 no-print"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md p-6 space-y-4">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold text-red-700">Confirmar exclusão</p>
+                <h3 className="text-base font-bold text-slate-900">
+                  Excluir autorização Google
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeletingInvite(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 text-sm space-y-1">
+              <p className="font-semibold text-slate-900">{deletingInvite.nome}</p>
+              <p className="text-xs text-slate-600 font-mono">{deletingInvite.email}</p>
+            </div>
+            <p className="text-xs text-slate-600">
+              Esta ação remove a pré-autorização desta conta Google da lista de acessos.
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => handleDeleteInvite(deletingInvite)}
+                className="flex-1 py-2 px-4 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-sm font-medium rounded-lg cursor-pointer"
+              >
+                {submitting ? 'Excluindo...' : 'Excluir permanentemente'}
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => setDeletingInvite(null)}
                 className="py-2 px-4 border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-medium rounded-lg cursor-pointer"
               >
                 Cancelar

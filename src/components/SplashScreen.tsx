@@ -3,10 +3,8 @@ import { useEffect, useRef, useState } from 'react';
 const SPLASH_DURATION_MS = 5000;
 const SENTINELA_LOGO_SRC =
   '/assets/aistudio/47494c18-77e2-4d3c-8269-76ab7163c820_82364f6d.png';
-const SPLASH_BG_SRC =
-  '/assets/aistudio/9a2244be-6fea-4c97-8546-372cf681fb3f_5f2aad0e.png';
-const VIGIA_MASCOT_SRC =
-  '/assets/aistudio/fb6fa045-3784-49e3-b2ba-c484265fe60a_789b163e.png';
+const VIGIA_VIDEO_SRC =
+  '/assets/aistudio/Vigia_Black_Background_Preview_Zawa_88840488.mp4';
 
 interface SplashScreenProps {
   onComplete: () => void;
@@ -14,13 +12,14 @@ interface SplashScreenProps {
 
 export function SplashScreen({ onComplete }: SplashScreenProps) {
   const [fadingOut, setFadingOut] = useState(false);
+  const [logoFailed, setLogoFailed] = useState(false);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
 
   useEffect(() => {
     const fadeTimer = window.setTimeout(() => {
       setFadingOut(true);
-    }, SPLASH_DURATION_MS - 350);
+    }, SPLASH_DURATION_MS - 600);
 
     const doneTimer = window.setTimeout(() => {
       onCompleteRef.current();
@@ -34,50 +33,53 @@ export function SplashScreen({ onComplete }: SplashScreenProps) {
 
   return (
     <div
-      className={`fixed inset-0 z-50 bg-slate-950 text-white flex flex-col items-center justify-center p-6 overflow-hidden transition-opacity duration-300 ${
+      id="splash-screen"
+      className={`fixed inset-0 z-50 bg-black flex flex-col items-center justify-center p-6 transition-opacity duration-700 ${
         fadingOut ? 'opacity-0' : 'opacity-100'
       }`}
       role="status"
-      aria-label="Carregando Sentinela Portaria e Frota"
+      aria-label="Carregando Sentinela Portaria"
     >
-      <img
-        src={SPLASH_BG_SRC}
-        alt=""
-        aria-hidden="true"
-        className="absolute inset-0 w-full h-full object-cover object-center pointer-events-none select-none"
-      />
-      <div
-        aria-hidden="true"
-        className="absolute inset-0 bg-gradient-to-b from-slate-950/35 via-slate-950/25 to-slate-950/75"
-      />
-
-      <div className="relative z-10 w-full max-w-md flex flex-col items-center text-center space-y-6">
-        <div className="w-full max-w-[320px] sm:max-w-[370px]">
+      <div className="text-center max-w-sm w-full space-y-6">
+        {!logoFailed ? (
           <img
             src={SENTINELA_LOGO_SRC}
-            alt="Sentinela — Controle de acessos, frota e patrimônio"
-            className="w-full h-auto object-contain select-none drop-shadow-[0_20px_40px_rgba(2,6,23,0.75)]"
+            alt="Sentinela - Controle de acessos, frota e patrimônio."
+            onError={() => setLogoFailed(true)}
+            className="w-72 md:w-80 mx-auto select-none"
           />
-        </div>
+        ) : (
+          <div id="splash-fallback">
+            <h1 className="text-4xl font-extrabold text-white tracking-wider">SENTINELA</h1>
+            <p className="text-sm font-semibold text-amber-400 mt-1">
+              Controle de acessos, frota e patrimônio.
+            </p>
+          </div>
+        )}
 
-        <div className="w-full max-w-xs sm:max-w-sm bg-slate-950/60 backdrop-blur-sm border border-white/10 rounded-xl px-5 pb-3.5 shadow-xl">
-          <div className="space-y-2 pt-14 relative">
-            <div className="absolute top-1 left-0 w-16 h-16 pointer-events-none animate-vigia-track">
-              <img
-                src={VIGIA_MASCOT_SRC}
-                alt="Vigia Sentinela"
-                className="w-full h-full object-contain animate-vigia-step drop-shadow-md select-none"
-              />
-            </div>
+        {/* Barra de Carregamento de 5 Segundos com o Vigia + Lanterna */}
+        <div className="space-y-2 pt-20 relative">
+          {/* Vídeo do Vigia Caminhando (Fundo Preto Mesclado) */}
+          <div className="absolute top-0 left-0 w-36 h-20 pointer-events-none animate-vigia-track">
+            <video
+              src={VIGIA_VIDEO_SRC}
+              autoPlay
+              loop
+              muted
+              playsInline
+              className="w-full h-full object-contain mix-blend-screen"
+            />
+          </div>
 
-            <div className="w-full bg-slate-800/90 h-2.5 rounded-full overflow-hidden border border-slate-700/70 p-0.5 shadow-inner">
-              <div className="bg-gradient-to-r from-blue-600 via-blue-400 to-amber-500 h-full rounded-full animate-splash-bar" />
-            </div>
+          {/* Trilha da Barra */}
+          <div className="w-full bg-zinc-900 h-2.5 rounded-full overflow-hidden border border-zinc-800 p-0.5 shadow-inner">
+            <div className="bg-gradient-to-r from-blue-600 via-blue-400 to-amber-400 h-full rounded-full animate-splash-bar" />
+          </div>
 
-            <div className="flex justify-between items-center text-[11px] text-slate-400 font-medium tracking-wide">
-              <span id="splash-status-text">Iniciando ronda na guarita...</span>
-              <span className="text-amber-400 font-bold">v1.0</span>
-            </div>
+          {/* Textos de Status */}
+          <div className="flex justify-between items-center text-[11px] text-zinc-400 font-medium tracking-wide">
+            <span id="splash-status-text">Realizando ronda inicial...</span>
+            <span className="text-amber-400 font-bold">v1.0</span>
           </div>
         </div>
       </div>

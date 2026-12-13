@@ -19,6 +19,7 @@ export default defineConfig(() => {
           'assets/aistudio/9a2244be-6fea-4c97-8546-372cf681fb3f_5f2aad0e.png',
           'assets/aistudio/fb6fa045-3784-49e3-b2ba-c484265fe60a_789b163e.png',
           'assets/aistudio/M_quinas_Pesadas_em_A__o_6aa7f52d.png',
+          'assets/aistudio/Vigia_Black_Background_Preview_Zawa_88840488.mp4',
         ],
         manifest: {
           id: '/',

@@ -1069,6 +1069,65 @@ export async function createMachineFs(
   }
 }
 
+export async function updateMachineFs(
+  user: AuthUser,
+  existingMachines: Machine[],
+  maq: Machine,
+  input: {
+    codigo: string;
+    nome: string;
+    placa: string;
+    categoria: string;
+    marca?: string;
+    responsavel?: string;
+    obraPadrao: string;
+    horimetro: string;
+  }
+): Promise<void> {
+  const codigo = cleanStr(input.codigo, 30).toUpperCase();
+  const nome = cleanStr(input.nome, 120);
+  const placa = cleanStr(input.placa, 40).toUpperCase() || 'S/ Placa';
+  const categoria = cleanStr(input.categoria, 80) || maq.categoria;
+  const marca = cleanStr(input.marca || '', 60);
+  const responsavel = cleanStr(input.responsavel || '', 100);
+  const obraPadrao = cleanStr(input.obraPadrao, 100) || 'Pátio Central';
+  const horimetro = cleanStr(input.horimetro, 30) || maq.horimetro || '0 h';
+
+  if (codigo.length < 2 || nome.length < 2) {
+    throw new Error('Preencha patrimônio/código e modelo do equipamento.');
+  }
+  if (existingMachines.some((m) => m.id !== maq.id && m.codigo.toUpperCase() === codigo)) {
+    throw new Error('Já existe outro patrimônio cadastrado com este código.');
+  }
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'machines', maq.id), {
+    codigo,
+    nome,
+    placa,
+    categoria,
+    marca,
+    responsavel,
+    obraPadrao,
+    horimetro,
+    updatedAt: serverTimestamp(),
+  });
+  addAuditEntryToBatch(
+    batch,
+    'frota',
+    'Patrimônio Atualizado',
+    `${codigo} · ${nome}`,
+    `${marca ? `Marca: ${marca} · ` : ''}${placa !== 'S/ Placa' ? `Placa: ${placa} · ` : ''}${responsavel ? `Resp.: ${responsavel} · ` : ''}Obra padrão: ${obraPadrao}`,
+    user
+  );
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `machines/${maq.id}`);
+  }
+}
+
 export async function deleteMachineFs(user: AuthUser, maq: Machine): Promise<void> {
   const batch = writeBatch(db);
   batch.delete(doc(db, 'machines', maq.id));
@@ -1149,6 +1208,70 @@ export async function createPartReleaseFs(
   }
 }
 
+export async function updatePartReleaseFs(
+  user: AuthUser,
+  part: PartRelease,
+  input: {
+    nf: string;
+    descricao: string;
+    quantidade: string;
+    destino: string;
+    observacao: string;
+  }
+): Promise<void> {
+  const nf = cleanStr(input.nf, 40).toUpperCase();
+  const descricao = cleanStr(input.descricao, 140);
+  const quantidade = cleanStr(input.quantidade, 50) || '1 volume';
+  const destino = cleanStr(input.destino, 100);
+  const observacao = cleanStr(input.observacao, 180);
+
+  if (nf.length < 2 || descricao.length < 2 || destino.length < 2) {
+    throw new Error('Informe número da NF/Documento, descrição e destino.');
+  }
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'parts', part.id), {
+    nf,
+    descricao,
+    quantidade,
+    destino,
+    observacao,
+    updatedAt: serverTimestamp(),
+  });
+  addAuditEntryToBatch(
+    batch,
+    'peca',
+    'Autorização de Peças Atualizada',
+    `${nf} · ${descricao}`,
+    `Qtd: ${quantidade} · Destino: ${destino}`,
+    user
+  );
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `parts/${part.id}`);
+  }
+}
+
+export async function deletePartReleaseFs(user: AuthUser, part: PartRelease): Promise<void> {
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'parts', part.id));
+  addAuditEntryToBatch(
+    batch,
+    'peca',
+    'Autorização de Peças Excluída',
+    `${part.nf} · ${part.descricao}`,
+    `Guia ${part.qrCode} removida pela administração`,
+    user
+  );
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `parts/${part.id}`);
+  }
+}
+
 export async function createVisitorFs(
   user: AuthUser,
   existingVisitors: Visitor[],
@@ -1211,6 +1334,76 @@ export async function createVisitorFs(
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `visitors/${visId}`);
+  }
+}
+
+export async function updateVisitorFs(
+  user: AuthUser,
+  visitor: Visitor,
+  input: {
+    nome: string;
+    documento: string;
+    empresa: string;
+    motivo: string;
+    responsavel: string;
+    placa: string;
+    dataPrevista: string;
+  }
+): Promise<void> {
+  const nome = cleanStr(input.nome, 100);
+  const documento = cleanStr(input.documento, 30);
+  const empresa = cleanStr(input.empresa, 100);
+  const motivo = cleanStr(input.motivo, 140);
+  const responsavel = cleanStr(input.responsavel, 100) || visitor.responsavel || cleanStr(user.nome, 100);
+  const placa = cleanStr(input.placa, 20).toUpperCase();
+  const dataPrevista = cleanStr(input.dataPrevista, 40) || 'Hoje';
+
+  if (nome.length < 2 || documento.length < 3 || empresa.length < 2 || motivo.length < 2) {
+    throw new Error('Informe nome, documento (mín. 3 caracteres), empresa e motivo da visita.');
+  }
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'visitors', visitor.id), {
+    nome,
+    documento,
+    empresa,
+    motivo,
+    responsavel,
+    placa,
+    dataPrevista,
+    updatedAt: serverTimestamp(),
+  });
+  addAuditEntryToBatch(
+    batch,
+    'terceiro',
+    'Cadastro de Terceiro Atualizado',
+    `${nome} (${empresa})`,
+    `Doc.: ${documento} · Resp.: ${responsavel} · Passe: ${visitor.qrCode}`,
+    user
+  );
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `visitors/${visitor.id}`);
+  }
+}
+
+export async function deleteVisitorFs(user: AuthUser, visitor: Visitor): Promise<void> {
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'visitors', visitor.id));
+  addAuditEntryToBatch(
+    batch,
+    'terceiro',
+    'Cadastro de Terceiro Excluído',
+    `${visitor.nome} (${visitor.empresa})`,
+    `Passe ${visitor.qrCode} removido da listagem`,
+    user
+  );
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `visitors/${visitor.id}`);
   }
 }
 
@@ -1432,6 +1625,54 @@ export async function createOperatorInviteFs(
   }
 }
 
+export async function updateOperatorInviteFs(
+  user: AuthUser,
+  existingInvites: OperatorInvite[],
+  invite: OperatorInvite,
+  input: {
+    nome: string;
+    cpf: string;
+    role: UserRole;
+  }
+): Promise<void> {
+  const nome = cleanStr(input.nome, 100);
+  const cpf = cleanCpf(input.cpf);
+  const role: UserRole = input.role === 'admin' ? 'admin' : 'porteiro';
+
+  if (nome.length < 2) {
+    throw new Error('Informe o nome completo (mínimo 2 caracteres).');
+  }
+  if (cpf.length > 0 && cpf.length !== 11) {
+    throw new Error('Se informado, o CPF deve conter 11 dígitos numéricos.');
+  }
+  if (cpf && existingInvites.some((inv) => inv.id !== invite.id && inv.cpf === cpf)) {
+    throw new Error('Já existe outro convite cadastrado com este CPF.');
+  }
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'operator_invites', invite.id), {
+    nome,
+    cpf,
+    role,
+    ativo: invite.ativo,
+    updatedAt: serverTimestamp(),
+  });
+  addAuditEntryToBatch(
+    batch,
+    'guarita',
+    'Autorização Google Atualizada',
+    `${nome} (${role === 'admin' ? 'RH / Admin' : 'Porteiro'})`,
+    `E-mail: ${invite.email}`,
+    user
+  );
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `operator_invites/${invite.id}`);
+  }
+}
+
 export async function deleteOperatorInviteFs(
   user: AuthUser,
   invite: OperatorInvite
@@ -1450,6 +1691,113 @@ export async function deleteOperatorInviteFs(
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `operator_invites/${invite.id}`);
+  }
+}
+
+export async function updateOperatorFs(
+  adminUser: AuthUser,
+  existingOperators: OperatorRecord[],
+  target: OperatorRecord,
+  input: {
+    nome: string;
+    cpf: string;
+    role: UserRole;
+  }
+): Promise<void> {
+  const nome = cleanStr(input.nome, 100);
+  const cpf = cleanCpf(input.cpf);
+  const role: UserRole =
+    target.id === adminUser.id ? target.role : input.role === 'admin' ? 'admin' : 'porteiro';
+
+  if (nome.length < 2) {
+    throw new Error('Informe o nome completo do operador.');
+  }
+  if (cpf.length > 0 && cpf.length !== 11) {
+    throw new Error('Se informado, o CPF deve conter exatamente 11 dígitos numéricos.');
+  }
+  if (cpf && existingOperators.some((op) => op.id !== target.id && op.cpf === cpf)) {
+    throw new Error('Já existe outro operador cadastrado com este CPF.');
+  }
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'operators', target.id), {
+    nome,
+    cpf,
+    role,
+    ativo: target.ativo,
+    updatedAt: serverTimestamp(),
+  });
+
+  if (target.cpf !== cpf) {
+    if (target.cpf && target.cpf.length === 11) {
+      batch.delete(doc(db, 'cpf_lookup', target.cpf));
+    }
+    if (cpf.length === 11) {
+      batch.set(doc(db, 'cpf_lookup', cpf), {
+        cpf,
+        authEmail: target.email,
+        uid: target.uid,
+        createdBy: adminUser.id,
+        createdAt: serverTimestamp(),
+      });
+    }
+  }
+
+  addAuditEntryToBatch(
+    batch,
+    'guarita',
+    'Operador Atualizado',
+    `${nome} (${role === 'admin' ? 'RH / Admin' : 'Porteiro'})`,
+    `Cadastro de acesso atualizado (${target.email})`,
+    adminUser
+  );
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `operators/${target.id}`);
+  }
+}
+
+export async function deleteOperatorFs(
+  adminUser: AuthUser,
+  target: OperatorRecord,
+  activeGuard: ActiveGuardInfo | null
+): Promise<void> {
+  if (target.id === adminUser.id) {
+    throw new Error('Não é possível excluir o próprio usuário logado.');
+  }
+
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'operators', target.id));
+  if (target.cpf && target.cpf.length === 11) {
+    batch.delete(doc(db, 'cpf_lookup', target.cpf));
+  }
+  if (activeGuard?.operatorId === target.id) {
+    batch.set(doc(db, 'system', 'guarita'), {
+      ativo: false,
+      operatorId: '',
+      nome: '',
+      cpf: '',
+      turnoInicio: null,
+      updatedBy: adminUser.id,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  addAuditEntryToBatch(
+    batch,
+    'guarita',
+    'Operador Excluído',
+    target.nome,
+    `Acesso removido do sistema (${target.email})`,
+    adminUser
+  );
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `operators/${target.id}`);
   }
 }
 
