@@ -187,7 +187,7 @@ service cloud.firestore {
 
     function isValidPartRelease(data) {
       return data.keys().hasAll(['qrCode', 'nf', 'descricao', 'quantidade', 'destino', 'autorizadoPor', 'observacao', 'status', 'criadoEm', 'liberadoEm', 'conferidoPor', 'placaTransporte', 'observacaoPortaria', 'createdBy', 'updatedAt'])
-        && data.keys().hasOnly(['qrCode', 'nf', 'descricao', 'quantidade', 'destino', 'autorizadoPor', 'observacao', 'status', 'criadoEm', 'liberadoEm', 'conferidoPor', 'placaTransporte', 'observacaoPortaria', 'createdBy', 'updatedAt'])
+        && data.keys().hasOnly(['qrCode', 'nf', 'descricao', 'quantidade', 'destino', 'autorizadoPor', 'observacao', 'status', 'criadoEm', 'liberadoEm', 'conferidoPor', 'placaTransporte', 'observacaoPortaria', 'tipoMaterial', 'responsavelRetirada', 'documentoResponsavel', 'itensJson', 'createdBy', 'updatedAt'])
         && data.qrCode is string && data.qrCode.size() >= 5 && data.qrCode.size() <= 20 && data.qrCode.matches('^PEC-[0-9]{1,10}$')
         && data.nf is string && data.nf.size() >= 2 && data.nf.size() <= 40
         && data.descricao is string && data.descricao.size() >= 2 && data.descricao.size() <= 140
@@ -201,6 +201,10 @@ service cloud.firestore {
         && (data.conferidoPor == null || (data.conferidoPor is string && data.conferidoPor.size() <= 100))
         && (data.placaTransporte == null || (data.placaTransporte is string && data.placaTransporte.size() <= 20))
         && (data.observacaoPortaria == null || (data.observacaoPortaria is string && data.observacaoPortaria.size() <= 160))
+        && (!('tipoMaterial' in data) || (data.tipoMaterial is string && data.tipoMaterial.size() <= 60))
+        && (!('responsavelRetirada' in data) || (data.responsavelRetirada is string && data.responsavelRetirada.size() <= 100))
+        && (!('documentoResponsavel' in data) || (data.documentoResponsavel is string && data.documentoResponsavel.size() <= 30))
+        && (!('itensJson' in data) || (data.itensJson is string && data.itensJson.size() <= 8000))
         && isValidId(data.createdBy)
         && data.updatedAt is timestamp;
     }
@@ -502,7 +506,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && isAuthorizedOperator()
         && (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['nf', 'descricao', 'quantidade', 'destino', 'observacao', 'status', 'liberadoEm', 'conferidoPor', 'placaTransporte', 'observacaoPortaria', 'updatedAt']))
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['nf', 'descricao', 'quantidade', 'destino', 'observacao', 'tipoMaterial', 'responsavelRetirada', 'documentoResponsavel', 'itensJson', 'status', 'liberadoEm', 'conferidoPor', 'placaTransporte', 'observacaoPortaria', 'updatedAt']))
           ||
           (
             existing().status == 'pendente'

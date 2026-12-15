@@ -38,6 +38,7 @@ import type {
   OperatorInvite,
   OperatorRecord,
   PartRelease,
+  PartReleaseItem,
   ScanMatch,
   UserRole,
   Visitor,
@@ -86,6 +87,44 @@ function nextCode(prefix: string, existingCodes: string[], startAt: number): str
     }
   }
   return `${prefix}-${maxNum + 1}`;
+}
+
+export function nextNfNumber(existingParts: PartRelease[]): string {
+  let maxNum = 0;
+  for (const p of existingParts) {
+    const match = p.nf.toUpperCase().match(/^NF[\s\-_:]*(\d[\d.]*)$/);
+    if (match) {
+      const n = Number(match[1].replace(/\./g, ''));
+      if (Number.isFinite(n) && n > maxNum) maxNum = n;
+    }
+  }
+  const next = maxNum > 0 ? maxNum + 1 : 1001;
+  const padded = String(next).padStart(6, '0');
+  return `NF-${padded.slice(0, 3)}.${padded.slice(3)}`;
+}
+
+function parsePartItems(raw: unknown): PartReleaseItem[] | undefined {
+  if (typeof raw !== 'string' || !raw.trim()) return undefined;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return undefined;
+    const cleaned: PartReleaseItem[] = [];
+    for (const entry of parsed) {
+      if (!entry || typeof entry !== 'object') continue;
+      const e = entry as Record<string, unknown>;
+      const descricao = cleanStr(e.descricao, 90);
+      if (!descricao) continue;
+      cleaned.push({
+        categoria: cleanStr(e.categoria, 35) || 'Peça',
+        codigo: cleanStr(e.codigo, 30) || undefined,
+        descricao,
+        quantidade: cleanStr(e.quantidade, 30) || '1 un',
+      });
+    }
+    return cleaned.length > 0 ? cleaned : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function addAuditEntryToBatch(
@@ -412,6 +451,16 @@ export function subscribeAppState(
             destino: String(v.destino || ''),
             autorizadoPor: String(v.autorizadoPor || ''),
             observacao: String(v.observacao || ''),
+            tipoMaterial: typeof v.tipoMaterial === 'string' && v.tipoMaterial ? v.tipoMaterial : undefined,
+            responsavelRetirada:
+              typeof v.responsavelRetirada === 'string' && v.responsavelRetirada
+                ? v.responsavelRetirada
+                : undefined,
+            documentoResponsavel:
+              typeof v.documentoResponsavel === 'string' && v.documentoResponsavel
+                ? v.documentoResponsavel
+                : undefined,
+            itens: parsePartItems(v.itensJson),
             status: v.status === 'liberado' ? 'liberado' : 'pendente',
             criadoEm: tsToIso(v.criadoEm) || new Date().toISOString(),
             liberadoEm: tsToIso(v.liberadoEm),
@@ -1146,26 +1195,109 @@ export async function deleteMachineFs(user: AuthUser, maq: Machine): Promise<voi
   }
 }
 
+export interface PartReleaseInput {
+  nf?: string;
+  descricao?: string;
+  quantidade?: string;
+  destino: string;
+  observacao: string;
+  tipoMaterial?: string;
+  responsavelRetirada?: string;
+  documentoResponsavel?: string;
+  itens?: PartReleaseItem[];
+}
+
+function buildNormalizedPartPayload(
+  input: PartReleaseInput,
+  fallbackNf: string
+): {
+  nf: string;
+  descricao: string;
+  quantidade: string;
+  destino: string;
+  observacao: string;
+  tipoMaterial: string;
+  responsavelRetirada: string;
+  documentoResponsavel: string;
+  itens: PartReleaseItem[];
+  itensJson: string;
+} {
+  const nf = cleanStr(input.nf || '', 40).toUpperCase() || fallbackNf;
+  const destino = cleanStr(input.destino, 100);
+  const observacao = cleanStr(input.observacao, 180);
+  const tipoMaterial = cleanStr(input.tipoMaterial || '', 60) || 'Peças e Acessórios';
+  const responsavelRetirada = cleanStr(input.responsavelRetirada || '', 100);
+  const documentoResponsavel = cleanStr(input.documentoResponsavel || '', 30);
+
+  const normalizedItems: PartReleaseItem[] = [];
+  for (const item of input.itens || []) {
+    const desc = cleanStr(item.descricao, 90);
+    if (!desc) continue;
+    const cat = cleanStr(item.categoria, 35) || 'Peça';
+    const cod = cleanStr(item.codigo || '', 30);
+    const qtd = cleanStr(item.quantidade, 30) || '1 un';
+    normalizedItems.push({
+      categoria: cat,
+      ...(cod ? { codigo: cod } : {}),
+      descricao: desc,
+      quantidade: qtd,
+    });
+  }
+
+  const rawDesc = cleanStr(input.descricao || '', 140);
+  const rawQtd = cleanStr(input.quantidade || '', 50) || '1 volume';
+  if (normalizedItems.length === 0 && rawDesc.length >= 2) {
+    normalizedItems.push({
+      categoria: tipoMaterial,
+      descricao: rawDesc,
+      quantidade: rawQtd,
+    });
+  }
+
+  if (nf.length < 2 || normalizedItems.length === 0 || destino.length < 2) {
+    throw new Error('Informe número da NF, ao menos 1 peça/acessório e o destino.');
+  }
+
+  const firstItem = normalizedItems[0];
+  const descricao =
+    normalizedItems.length === 1
+      ? cleanStr(firstItem.descricao, 140)
+      : cleanStr(
+          `${firstItem.descricao} (+${normalizedItems.length - 1} ${
+            normalizedItems.length - 1 === 1 ? 'item' : 'itens'
+          })`,
+          140
+        );
+  const quantidade =
+    normalizedItems.length === 1
+      ? cleanStr(firstItem.quantidade, 50) || '1 un'
+      : cleanStr(`${normalizedItems.length} itens na NF`, 50);
+
+  const itensJson = JSON.stringify(normalizedItems);
+  if (itensJson.length > 8000) {
+    throw new Error('A lista de itens excedeu o limite permitido por NF. Divida em duas NFs.');
+  }
+
+  return {
+    nf,
+    descricao,
+    quantidade,
+    destino,
+    observacao,
+    tipoMaterial,
+    responsavelRetirada,
+    documentoResponsavel,
+    itens: normalizedItems,
+    itensJson,
+  };
+}
+
 export async function createPartReleaseFs(
   user: AuthUser,
   existingParts: PartRelease[],
-  input: {
-    nf: string;
-    descricao: string;
-    quantidade: string;
-    destino: string;
-    observacao: string;
-  }
-): Promise<void> {
-  const nf = cleanStr(input.nf, 40).toUpperCase();
-  const descricao = cleanStr(input.descricao, 140);
-  const quantidade = cleanStr(input.quantidade, 50) || '1 volume';
-  const destino = cleanStr(input.destino, 100);
-  const observacao = cleanStr(input.observacao, 180);
-
-  if (nf.length < 2 || descricao.length < 2 || destino.length < 2) {
-    throw new Error('Informe número da NF/Documento, descrição e destino.');
-  }
+  input: PartReleaseInput
+): Promise<PartRelease> {
+  const payload = buildNormalizedPartPayload(input, nextNfNumber(existingParts));
 
   const qrCode = nextCode(
     'PEC',
@@ -1173,16 +1305,21 @@ export async function createPartReleaseFs(
     3001
   );
   const partId = makeDocId('pec');
+  const autorizadoPor = cleanStr(user.nome, 100) || 'RH / Admin';
 
   const batch = writeBatch(db);
   batch.set(doc(db, 'parts', partId), {
     qrCode,
-    nf,
-    descricao,
-    quantidade,
-    destino,
-    autorizadoPor: cleanStr(user.nome, 100) || 'RH / Admin',
-    observacao,
+    nf: payload.nf,
+    descricao: payload.descricao,
+    quantidade: payload.quantidade,
+    destino: payload.destino,
+    autorizadoPor,
+    observacao: payload.observacao,
+    tipoMaterial: payload.tipoMaterial,
+    responsavelRetirada: payload.responsavelRetirada,
+    documentoResponsavel: payload.documentoResponsavel,
+    itensJson: payload.itensJson,
     status: 'pendente',
     criadoEm: serverTimestamp(),
     liberadoEm: null,
@@ -1195,9 +1332,9 @@ export async function createPartReleaseFs(
   addAuditEntryToBatch(
     batch,
     'peca',
-    'Autorização de Saída Emitida',
-    `${nf} · ${descricao}`,
-    `Qtd: ${quantidade} · Destino: ${destino}`,
+    'NF / Guia de Saída Emitida',
+    `${payload.nf} · ${payload.descricao}`,
+    `${payload.responsavelRetirada ? `Portador: ${payload.responsavelRetirada} · ` : ''}Qtd: ${payload.quantidade} · Destino: ${payload.destino}`,
     user
   );
 
@@ -1206,44 +1343,55 @@ export async function createPartReleaseFs(
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `parts/${partId}`);
   }
+
+  return {
+    id: partId,
+    qrCode,
+    nf: payload.nf,
+    descricao: payload.descricao,
+    quantidade: payload.quantidade,
+    destino: payload.destino,
+    autorizadoPor,
+    observacao: payload.observacao,
+    tipoMaterial: payload.tipoMaterial,
+    responsavelRetirada: payload.responsavelRetirada || undefined,
+    documentoResponsavel: payload.documentoResponsavel || undefined,
+    itens: payload.itens,
+    status: 'pendente',
+    criadoEm: new Date().toISOString(),
+    liberadoEm: null,
+    conferidoPor: null,
+    placaTransporte: null,
+    observacaoPortaria: null,
+  };
 }
 
 export async function updatePartReleaseFs(
   user: AuthUser,
   part: PartRelease,
-  input: {
-    nf: string;
-    descricao: string;
-    quantidade: string;
-    destino: string;
-    observacao: string;
-  }
+  input: PartReleaseInput
 ): Promise<void> {
-  const nf = cleanStr(input.nf, 40).toUpperCase();
-  const descricao = cleanStr(input.descricao, 140);
-  const quantidade = cleanStr(input.quantidade, 50) || '1 volume';
-  const destino = cleanStr(input.destino, 100);
-  const observacao = cleanStr(input.observacao, 180);
-
-  if (nf.length < 2 || descricao.length < 2 || destino.length < 2) {
-    throw new Error('Informe número da NF/Documento, descrição e destino.');
-  }
+  const payload = buildNormalizedPartPayload(input, part.nf);
 
   const batch = writeBatch(db);
   batch.update(doc(db, 'parts', part.id), {
-    nf,
-    descricao,
-    quantidade,
-    destino,
-    observacao,
+    nf: payload.nf,
+    descricao: payload.descricao,
+    quantidade: payload.quantidade,
+    destino: payload.destino,
+    observacao: payload.observacao,
+    tipoMaterial: payload.tipoMaterial,
+    responsavelRetirada: payload.responsavelRetirada,
+    documentoResponsavel: payload.documentoResponsavel,
+    itensJson: payload.itensJson,
     updatedAt: serverTimestamp(),
   });
   addAuditEntryToBatch(
     batch,
     'peca',
-    'Autorização de Peças Atualizada',
-    `${nf} · ${descricao}`,
-    `Qtd: ${quantidade} · Destino: ${destino}`,
+    'NF / Guia de Peças Atualizada',
+    `${payload.nf} · ${payload.descricao}`,
+    `${payload.responsavelRetirada ? `Portador: ${payload.responsavelRetirada} · ` : ''}Qtd: ${payload.quantidade} · Destino: ${payload.destino}`,
     user
   );
 
@@ -1917,6 +2065,14 @@ export function findScanMatch(state: AppStatePayload, rawCode: string): ScanMatc
 
   const maqCodeShort = state.machines.find((m) => matchesTrailingCode(m.codigo, normalized));
   if (maqCodeShort) return { kind: 'machine', item: maqCodeShort };
+
+  const partNfShort = state.parts.find(
+    (p) =>
+      p.nf.replace(/\D/g, '') !== '' &&
+      digitsOnly !== '' &&
+      Number(p.nf.replace(/\D/g, '')) === Number(digitsOnly)
+  );
+  if (partNfShort) return { kind: 'part', item: partNfShort };
 
   throw new Error(`Nenhum registro encontrado para o código "${trimmed}".`);
 }

@@ -456,6 +456,26 @@
           "maxLength": 160,
           "description": "Gatehouse inspection notes (nullable)."
         },
+        "tipoMaterial": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Material category (parts, accessories, tools, PPE)."
+        },
+        "responsavelRetirada": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Name of person carrying the printed NF to the gatehouse."
+        },
+        "documentoResponsavel": {
+          "type": "string",
+          "maxLength": 30,
+          "description": "Bearer CPF/RG/badge ID."
+        },
+        "itensJson": {
+          "type": "string",
+          "maxLength": 8000,
+          "description": "JSON-serialized list of itemized parts and accessories."
+        },
         "createdBy": {
           "type": "string",
           "pattern": "^[a-zA-Z0-9_\\-]+$",

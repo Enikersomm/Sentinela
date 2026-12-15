@@ -5,6 +5,7 @@ const SENTINELA_LOGO_SRC =
   '/assets/aistudio/47494c18-77e2-4d3c-8269-76ab7163c820_82364f6d.png';
 const VIGIA_VIDEO_SRC =
   '/assets/aistudio/Vigia_Black_Background_Preview_Zawa_88840488.mp4';
+const VIGIA_POSTER_SRC = '/vigia-poster.jpg';
 
 interface SplashScreenProps {
   onComplete: () => void;
@@ -13,10 +14,23 @@ interface SplashScreenProps {
 export function SplashScreen({ onComplete }: SplashScreenProps) {
   const [fadingOut, setFadingOut] = useState(false);
   const [logoFailed, setLogoFailed] = useState(false);
+  const [started, setStarted] = useState(false);
+  const [videoPlaying, setVideoPlaying] = useState(false);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
 
+  // Start walk + progress bar right when video has decoded its first frame (or at most 450ms)
   useEffect(() => {
+    if (started) return;
+    const fallbackTimer = window.setTimeout(() => {
+      setStarted(true);
+    }, 450);
+    return () => window.clearTimeout(fallbackTimer);
+  }, [started]);
+
+  useEffect(() => {
+    if (!started) return;
+
     const fadeTimer = window.setTimeout(() => {
       setFadingOut(true);
     }, SPLASH_DURATION_MS - 600);
@@ -29,7 +43,7 @@ export function SplashScreen({ onComplete }: SplashScreenProps) {
       window.clearTimeout(fadeTimer);
       window.clearTimeout(doneTimer);
     };
-  }, []);
+  }, [started]);
 
   return (
     <div
@@ -60,21 +74,44 @@ export function SplashScreen({ onComplete }: SplashScreenProps) {
         {/* Barra de Carregamento de 5 Segundos com o Vigia + Lanterna */}
         <div className="space-y-2 pt-20 relative">
           {/* Vídeo do Vigia Caminhando (Fundo Preto Mesclado) */}
-          <div className="absolute top-0 left-0 w-36 h-20 pointer-events-none animate-vigia-track">
+          <div
+            className={`absolute top-0 left-0 w-36 h-20 pointer-events-none ${
+              started ? 'animate-vigia-track' : ''
+            }`}
+            style={started ? undefined : { left: '0%', transform: 'translateX(-10%)' }}
+          >
+            {!videoPlaying && (
+              <img
+                src={VIGIA_POSTER_SRC}
+                alt="Vigia realizando ronda"
+                className="absolute inset-0 w-full h-full object-contain mix-blend-screen"
+              />
+            )}
             <video
               src={VIGIA_VIDEO_SRC}
+              poster={VIGIA_POSTER_SRC}
               autoPlay
               loop
               muted
               playsInline
               preload="auto"
+              onLoadedData={() => setStarted(true)}
+              onCanPlay={() => setStarted(true)}
+              onPlaying={() => {
+                setStarted(true);
+                setVideoPlaying(true);
+              }}
               className="w-full h-full object-contain mix-blend-screen"
             />
           </div>
 
           {/* Trilha da Barra */}
           <div className="w-full bg-zinc-900 h-2.5 rounded-full overflow-hidden border border-zinc-800 p-0.5 shadow-inner">
-            <div className="bg-gradient-to-r from-blue-600 via-blue-400 to-amber-400 h-full rounded-full animate-splash-bar" />
+            <div
+              className={`bg-gradient-to-r from-blue-600 via-blue-400 to-amber-400 h-full rounded-full ${
+                started ? 'animate-splash-bar' : 'w-0'
+              }`}
+            />
           </div>
 
           {/* Textos de Status */}

@@ -32,8 +32,8 @@
 }
 
 @keyframes walkMove {
-  0% { left: 0%; transform: translateX(-20%); }
-  100% { left: 100%; transform: translateX(-80%); }
+  0% { left: 0%; transform: translateX(-10%); }
+  100% { left: 100%; transform: translateX(-85%); }
 }
 
 /* Postura de caminhada firme (pés apoiados na barra, sem pular) */

@@ -73,6 +73,13 @@ export interface Machine {
   ultimoMovimentoEm: string | null;
 }
 
+export interface PartReleaseItem {
+  categoria: string;
+  codigo?: string;
+  descricao: string;
+  quantidade: string;
+}
+
 export interface PartRelease {
   id: string;
   qrCode: string;
@@ -82,6 +89,10 @@ export interface PartRelease {
   destino: string;
   autorizadoPor: string;
   observacao: string;
+  tipoMaterial?: string;
+  responsavelRetirada?: string;
+  documentoResponsavel?: string;
+  itens?: PartReleaseItem[];
   status: 'pendente' | 'liberado';
   criadoEm: string;
   liberadoEm: string | null;

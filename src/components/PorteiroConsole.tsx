@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import {
   ArrowLeftRight,
   CheckCircle2,
+  FileText,
   HardHat,
   LogIn,
   LogOut,
@@ -37,6 +38,7 @@ import { formatCpf, formatDateTime, formatTime } from '../lib/format';
 import { getTipoPatrimonioFromMachine } from '../constants/catalogs';
 import { QrScannerPanel } from './QrScannerPanel';
 import { PWAInstallButton } from './PWAInstallButton';
+import { NfDocumentModal } from './NfDocumentModal';
 
 type PorteiroTab = 'qr_ponto' | 'frota' | 'terceiros' | 'pecas';
 
@@ -78,6 +80,7 @@ export function PorteiroConsole({
   const [moveForm, setMoveForm] = useState({ motorista: '', destinoObra: '', horimetro: '' });
 
   const [partModal, setPartModal] = useState<PartRelease | null>(null);
+  const [nfViewPart, setNfViewPart] = useState<PartRelease | null>(null);
   const [releaseForm, setReleaseForm] = useState({ placaTransporte: '', observacaoPortaria: '' });
 
   const [showWalkin, setShowWalkin] = useState(false);
@@ -295,7 +298,7 @@ export function PorteiroConsole({
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
       {/* Top Bar Contract: 3 zones */}
-      <header className="bg-slate-900 text-white border-b border-slate-800 sticky top-0 z-30">
+      <header className="no-print bg-slate-900 text-white border-b border-slate-800 sticky top-0 z-30">
         <div className="max-w-5xl mx-auto px-4 h-14 sm:h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
             <Shield className="w-5 h-5 text-blue-400 shrink-0" />
@@ -319,7 +322,7 @@ export function PorteiroConsole({
         </div>
       </header>
 
-      <main className="flex-1 max-w-5xl w-full mx-auto px-4 py-5 space-y-5">
+      <main className="no-print flex-1 max-w-5xl w-full mx-auto px-4 py-5 space-y-5">
         {/* Guard Shift Entrada / Saída Strip */}
         <section className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -449,6 +452,32 @@ export function PorteiroConsole({
         {/* TAB 1: QR SCANNER & EMPLOYEE CHECK-IN/OUT */}
         {activeTab === 'qr_ponto' && (
           <div className="space-y-5">
+            {summary.pecasPendentes > 0 && (
+              <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 text-amber-900">
+                  <PackageCheck className="w-5 h-5 text-amber-600 shrink-0" />
+                  <div className="text-xs sm:text-sm">
+                    <strong className="font-semibold">
+                      {summary.pecasPendentes}{' '}
+                      {summary.pecasPendentes === 1
+                        ? 'NF digital aguardando conferência'
+                        : 'NFs digitais aguardando conferência'}
+                    </strong>{' '}
+                    <span className="text-amber-800">
+                      — confira com a via impressa do portador antes de liberar a saída.
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('pecas')}
+                  className="px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Conferir NFs Pendentes
+                </button>
+              </div>
+            )}
+
             <QrScannerPanel onCodeDetected={handleScanCode} loading={scanLoading} />
 
             {/* Scanned Entity Action Card */}
@@ -600,28 +629,66 @@ export function PorteiroConsole({
                 )}
 
                 {scanMatch.kind === 'part' && (
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-3 border-t border-slate-200">
-                    <div className="text-sm text-slate-600 space-y-0.5">
-                      <p>
-                        {scanMatch.item.quantidade} · Destino: {scanMatch.item.destino}
-                      </p>
-                      <p className="text-xs text-slate-500">
-                        Autorizado por {scanMatch.item.autorizadoPor}
-                      </p>
+                  <div className="space-y-3 pt-3 border-t border-slate-200">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="text-sm text-slate-600 space-y-0.5">
+                        <p>
+                          {scanMatch.item.tipoMaterial ? `${scanMatch.item.tipoMaterial} · ` : ''}
+                          {scanMatch.item.quantidade} · Destino: {scanMatch.item.destino}
+                        </p>
+                        {scanMatch.item.responsavelRetirada && (
+                          <p className="text-xs font-medium text-slate-700">
+                            Portador: {scanMatch.item.responsavelRetirada}
+                            {scanMatch.item.documentoResponsavel
+                              ? ` (${scanMatch.item.documentoResponsavel})`
+                              : ''}
+                          </p>
+                        )}
+                        <p className="text-xs text-slate-500">
+                          Autorizado por {scanMatch.item.autorizadoPor}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setNfViewPart(scanMatch.item)}
+                          className="min-h-[44px] px-4 py-2 rounded-lg text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                        >
+                          <FileText className="w-4 h-4" />
+                          <span>Ver NF Digital</span>
+                        </button>
+                        {scanMatch.item.status === 'pendente' ? (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => openPartReleaseModal(scanMatch.item)}
+                            className="min-h-[48px] px-5 py-2.5 rounded-lg text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 whitespace-nowrap cursor-pointer"
+                          >
+                            Conferir e Liberar Carga
+                          </button>
+                        ) : (
+                          <span className="text-xs font-semibold text-emerald-700">
+                            Já liberada às {formatTime(scanMatch.item.liberadoEm)}
+                          </span>
+                        )}
+                      </div>
                     </div>
-                    {scanMatch.item.status === 'pendente' ? (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => openPartReleaseModal(scanMatch.item)}
-                        className="min-h-[48px] px-5 py-2.5 rounded-lg text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 whitespace-nowrap cursor-pointer"
-                      >
-                        Conferir e Liberar Carga
-                      </button>
-                    ) : (
-                      <span className="text-xs font-semibold text-emerald-700">
-                        Já liberada às {formatTime(scanMatch.item.liberadoEm)}
-                      </span>
+
+                    {scanMatch.item.itens && scanMatch.item.itens.length > 0 && (
+                      <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs space-y-1">
+                        <p className="font-semibold text-slate-700">Itens da NF para conferência:</p>
+                        <ul className="space-y-1">
+                          {scanMatch.item.itens.map((item, idx) => (
+                            <li key={idx} className="flex items-center justify-between gap-2 text-slate-700">
+                              <span>
+                                • [{item.categoria}] {item.descricao}
+                                {item.codigo ? ` (${item.codigo})` : ''}
+                              </span>
+                              <strong className="font-mono whitespace-nowrap">{item.quantidade}</strong>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
                     )}
                   </div>
                 )}
@@ -967,35 +1034,63 @@ export function PorteiroConsole({
           <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
             <div className="p-4 border-b border-slate-200">
               <h2 className="text-base font-semibold text-slate-900">
-                Conferência física de peças e Notas Fiscais
+                Conferência digital e física de NFs (Peças e Acessórios)
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Confira volumes e notas fiscais antes de liberar a saída pelo portão
+                Compare a NF digital recebida com a via impressa apresentada pelo responsável antes de liberar a saída
               </p>
             </div>
 
             <div className="divide-y divide-slate-200">
               {state.parts.length === 0 ? (
                 <p className="p-6 text-center text-sm text-slate-500">
-                  Nenhuma guia de peças ou Nota Fiscal emitida.
+                  Nenhuma NF ou guia de peças emitida.
                 </p>
               ) : (
                 state.parts.map((part) => (
                   <div
                     key={part.id}
-                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                    className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
                   >
-                    <div className="space-y-1">
+                    <div className="space-y-1.5 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-xs font-bold text-slate-900">{part.nf}</span>
-                        <span className="text-slate-300">·</span>
-                        <span className="font-semibold text-sm text-slate-900">
-                          {part.descricao}
+                        <span className="font-mono text-xs font-bold text-slate-900 bg-slate-100 px-2 py-0.5 rounded">
+                          {part.nf}
                         </span>
+                        <span className="font-mono text-xs text-slate-500">{part.qrCode}</span>
+                        {part.tipoMaterial && (
+                          <span className="text-xs font-medium text-blue-700 bg-blue-50 px-2 py-0.5 rounded">
+                            {part.tipoMaterial}
+                          </span>
+                        )}
                       </div>
+                      <p className="font-semibold text-sm text-slate-900">{part.descricao}</p>
                       <p className="text-xs text-slate-600">
-                        Quantidade: <strong>{part.quantidade}</strong> · Destino: {part.destino}
+                        Resumo: <strong>{part.quantidade}</strong> · Destino: <strong>{part.destino}</strong>
+                        {part.responsavelRetirada
+                          ? ` · Portador: ${part.responsavelRetirada}${
+                              part.documentoResponsavel ? ` (${part.documentoResponsavel})` : ''
+                            }`
+                          : ''}
                       </p>
+                      {part.itens && part.itens.length > 0 && (
+                        <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-xs space-y-1">
+                          {part.itens.map((item, idx) => (
+                            <div
+                              key={`${item.descricao}-${idx}`}
+                              className="flex items-center justify-between gap-2 text-slate-700"
+                            >
+                              <span>
+                                {idx + 1}. [{item.categoria}] {item.descricao}
+                                {item.codigo ? ` · Cód. ${item.codigo}` : ''}
+                              </span>
+                              <strong className="font-mono whitespace-nowrap">
+                                {item.quantidade}
+                              </strong>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                       <p className="text-xs text-slate-500">
                         Autorizado por {part.autorizadoPor}
                         {part.observacao ? ` · Obs.: ${part.observacao}` : ''}
@@ -1010,21 +1105,31 @@ export function PorteiroConsole({
                         </p>
                       ) : (
                         <p className="text-xs font-semibold text-amber-700 pt-0.5">
-                          Aguardando conferência física na portaria
+                          Recebida digitalmente · Aguardando conferência física na portaria
                         </p>
                       )}
                     </div>
 
-                    {part.status === 'pendente' && (
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
                       <button
                         type="button"
-                        disabled={busy}
-                        onClick={() => openPartReleaseModal(part)}
-                        className="min-h-[44px] px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                        onClick={() => setNfViewPart(part)}
+                        className="min-h-[42px] px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-semibold rounded-lg flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                       >
-                        Conferir e Liberar
+                        <FileText className="w-4 h-4" />
+                        <span>Ver NF Digital</span>
                       </button>
-                    )}
+                      {part.status === 'pendente' && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => openPartReleaseModal(part)}
+                          className="min-h-[42px] px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg whitespace-nowrap cursor-pointer"
+                        >
+                          Conferir e Liberar
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))
               )}
@@ -1036,7 +1141,7 @@ export function PorteiroConsole({
       {/* Machine Departure / Return Modal */}
       {machineModal && (
         <div
-          className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4"
+          className="no-print fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4"
           role="dialog"
           aria-modal="true"
         >
@@ -1162,13 +1267,13 @@ export function PorteiroConsole({
       {/* Part / NF Release Modal */}
       {partModal && (
         <div
-          className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4"
+          className="no-print fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4"
           role="dialog"
           aria-modal="true"
         >
           <form
             onSubmit={handleConfirmPartRelease}
-            className="bg-white border border-slate-200 rounded-xl w-full max-w-md p-6 space-y-4"
+            className="bg-white border border-slate-200 rounded-xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-6 space-y-4"
           >
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -1179,6 +1284,14 @@ export function PorteiroConsole({
                 <p className="text-xs text-slate-500 mt-1">
                   {partModal.quantidade} · Destino: {partModal.destino}
                 </p>
+                {partModal.responsavelRetirada && (
+                  <p className="text-xs font-medium text-slate-700 mt-0.5">
+                    Portador: {partModal.responsavelRetirada}
+                    {partModal.documentoResponsavel
+                      ? ` (${partModal.documentoResponsavel})`
+                      : ''}
+                  </p>
+                )}
               </div>
               <button
                 type="button"
@@ -1188,6 +1301,28 @@ export function PorteiroConsole({
                 <X className="w-5 h-5" />
               </button>
             </div>
+
+            {partModal.itens && partModal.itens.length > 0 && (
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs space-y-1.5">
+                <p className="font-semibold text-slate-700">
+                  Conferência física dos itens ({partModal.itens.length}):
+                </p>
+                <div className="divide-y divide-slate-200">
+                  {partModal.itens.map((item, idx) => (
+                    <div
+                      key={`${item.descricao}-${idx}`}
+                      className="py-1.5 flex items-center justify-between gap-2 text-slate-700"
+                    >
+                      <span>
+                        {idx + 1}. [{item.categoria}] {item.descricao}
+                        {item.codigo ? ` (${item.codigo})` : ''}
+                      </span>
+                      <strong className="font-mono whitespace-nowrap">{item.quantidade}</strong>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
@@ -1214,7 +1349,7 @@ export function PorteiroConsole({
                 onChange={(e) =>
                   setReleaseForm({ ...releaseForm, observacaoPortaria: e.target.value })
                 }
-                placeholder="Ex: Volumes lacrados e NF conferida"
+                placeholder="Ex: Volumes e peças conferidos com a NF impressa"
                 className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
@@ -1238,6 +1373,16 @@ export function PorteiroConsole({
           </form>
         </div>
       )}
+
+      <NfDocumentModal
+        part={nfViewPart}
+        branding={state.companyBranding}
+        onClose={() => setNfViewPart(null)}
+        onReleaseAtGate={(part) => {
+          setNfViewPart(null);
+          openPartReleaseModal(part);
+        }}
+      />
     </div>
   );
 }
