@@ -1,4 +1,4 @@
-# Sentinela — Portaria Industrial & Frota
+# Sentinella — Controle de Portaria & Frota
 
 Sistema PWA de controle de portaria industrial, ponto por QR Code, gestão de frota e patrimônio, liberação de peças/NF e registro de terceiros com auditoria em tempo real no Firebase Firestore.
 
