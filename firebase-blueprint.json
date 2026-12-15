@@ -349,6 +349,35 @@
           "format": "date-time",
           "description": "Server timestamp of last movement (nullable)."
         },
+        "emManutencao": {
+          "type": "boolean",
+          "description": "Whether the equipment is locked in workshop/maintenance."
+        },
+        "manutencaoModalidade": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Arrival transport mode (flatbed, tow, self-driven)."
+        },
+        "manutencaoOrigem": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Origin site or yard."
+        },
+        "manutencaoTransporte": {
+          "type": "string",
+          "maxLength": 30,
+          "description": "Flatbed or tow vehicle plate."
+        },
+        "manutencaoDefeito": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Reported defect or visual inspection notes."
+        },
+        "manutencaoEm": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when workshop arrival was logged (nullable)."
+        },
         "createdBy": {
           "type": "string",
           "pattern": "^[a-zA-Z0-9_\\-]+$",

@@ -71,6 +71,12 @@ export interface Machine {
   motoristaAtual: string | null;
   destinoAtual: string | null;
   ultimoMovimentoEm: string | null;
+  emManutencao?: boolean;
+  manutencaoModalidade?: string;
+  manutencaoOrigem?: string;
+  manutencaoTransporte?: string;
+  manutencaoDefeito?: string;
+  manutencaoEm?: string | null;
 }
 
 export interface PartReleaseItem {

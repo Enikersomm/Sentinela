@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   FileText,
   HardHat,
+  Lock,
   LogIn,
   LogOut,
   PackageCheck,
@@ -16,6 +17,7 @@ import {
   UserCheck,
   UserPlus,
   Users,
+  Wrench,
   X,
 } from 'lucide-react';
 import type {
@@ -30,6 +32,7 @@ import {
   findScanMatch,
   moveMachineGateFs,
   registerGuardShiftFs,
+  registerWorkshopArrivalGateFs,
   releasePartGateFs,
   stepVisitorGateFs,
   toggleEmployeeGateFs,
@@ -78,6 +81,16 @@ export function PorteiroConsole({
   const [machineModal, setMachineModal] = useState<Machine | null>(null);
   const [customDriverMode, setCustomDriverMode] = useState(false);
   const [moveForm, setMoveForm] = useState({ motorista: '', destinoObra: '', horimetro: '' });
+
+  const [workshopModalOpen, setWorkshopModalOpen] = useState(false);
+  const [workshopForm, setWorkshopForm] = useState({
+    patrimonioOuPlaca: '',
+    modalidade: 'Embarcada (Carreta Prancha)',
+    origem: '',
+    transportePlaca: '',
+    horimetro: '0',
+    defeito: '',
+  });
 
   const [partModal, setPartModal] = useState<PartRelease | null>(null);
   const [nfViewPart, setNfViewPart] = useState<PartRelease | null>(null);
@@ -222,6 +235,31 @@ export function PorteiroConsole({
       notify('ok', 'Movimentação de frota gravada com sucesso.');
     } catch (err) {
       handleActionError(err, 'Erro ao movimentar frota.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSubmitWorkshopArrival(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const res = await registerWorkshopArrivalGateFs(user, state.machines, workshopForm);
+      setWorkshopForm({
+        patrimonioOuPlaca: '',
+        modalidade: 'Embarcada (Carreta Prancha)',
+        origem: '',
+        transportePlaca: '',
+        horimetro: '0',
+        defeito: '',
+      });
+      setWorkshopModalOpen(false);
+      notify(
+        'ok',
+        `Entrada para oficina registrada! O equipamento ${res.codigo} foi bloqueado para saída até liberação da Administração.`
+      );
+    } catch (err) {
+      handleActionError(err, 'Erro ao registrar chegada para oficina.');
     } finally {
       setBusy(false);
     }
@@ -480,6 +518,15 @@ export function PorteiroConsole({
 
             <QrScannerPanel onCodeDetected={handleScanCode} loading={scanLoading} />
 
+            <button
+              type="button"
+              onClick={() => setWorkshopModalOpen(true)}
+              className="w-full bg-amber-600 hover:bg-amber-700 text-white font-bold py-3 px-4 rounded-xl shadow flex items-center justify-center gap-2 text-sm cursor-pointer"
+            >
+              <Wrench className="w-5 h-5 shrink-0" />
+              <span>Registrar Chegada p/ Oficina (Prancha / Reboque / Defeito)</span>
+            </button>
+
             {/* Scanned Entity Action Card */}
             {scanMatch && (
               <section className="bg-white border border-blue-300 rounded-xl p-5 space-y-4">
@@ -573,29 +620,47 @@ export function PorteiroConsole({
                       </p>
                       <p className="text-xs font-semibold pt-1">
                         Localização:{' '}
-                        <span
-                          className={
-                            scanMatch.item.status === 'obra'
-                              ? 'text-amber-700'
-                              : 'text-emerald-700'
-                          }
-                        >
-                          {scanMatch.item.status === 'obra'
-                            ? `Em obra (${scanMatch.item.destinoAtual || scanMatch.item.obraPadrao})`
-                            : 'No pátio'}
-                        </span>
+                        {scanMatch.item.emManutencao ? (
+                          <span className="text-red-700">
+                            BLOQUEADO P/ OFICINA · {scanMatch.item.manutencaoModalidade || 'Manutenção'}
+                          </span>
+                        ) : (
+                          <span
+                            className={
+                              scanMatch.item.status === 'obra'
+                                ? 'text-amber-700'
+                                : 'text-emerald-700'
+                            }
+                          >
+                            {scanMatch.item.status === 'obra'
+                              ? `Em obra (${scanMatch.item.destinoAtual || scanMatch.item.obraPadrao})`
+                              : 'No pátio'}
+                          </span>
+                        )}
                       </p>
+                      {scanMatch.item.emManutencao && scanMatch.item.manutencaoDefeito && (
+                        <p className="text-xs text-red-700">
+                          Defeito: {scanMatch.item.manutencaoDefeito}
+                        </p>
+                      )}
                     </div>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => openMachineMovement(scanMatch.item)}
-                      className="min-h-[48px] px-5 py-2.5 rounded-lg text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 whitespace-nowrap cursor-pointer"
-                    >
-                      {scanMatch.item.status === 'patio'
-                        ? 'Registrar Saída p/ Obra'
-                        : 'Registrar Retorno ao Pátio'}
-                    </button>
+                    {scanMatch.item.emManutencao ? (
+                      <span className="min-h-[44px] px-4 py-2.5 rounded-lg text-xs font-bold text-red-800 bg-red-100 border border-red-200 inline-flex items-center gap-1.5 whitespace-nowrap">
+                        <Lock className="w-4 h-4" />
+                        <span>Bloqueado na Oficina</span>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => openMachineMovement(scanMatch.item)}
+                        className="min-h-[48px] px-5 py-2.5 rounded-lg text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 whitespace-nowrap cursor-pointer"
+                      >
+                        {scanMatch.item.status === 'patio'
+                          ? 'Registrar Saída p/ Obra'
+                          : 'Registrar Retorno ao Pátio'}
+                      </button>
+                    )}
                   </div>
                 )}
 
@@ -788,97 +853,141 @@ export function PorteiroConsole({
 
         {/* TAB 2: FROTA & MÁQUINAS */}
         {activeTab === 'frota' && (
-          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="p-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h2 className="text-base font-semibold text-slate-900">
-                  Movimentação de frota e máquinas
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Registre saída para obra com motorista e destino, ou retorno ao pátio
-                </p>
-              </div>
-              <div className="relative w-full sm:w-64">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="search"
-                  value={fleetFilter}
-                  onChange={(e) => setFleetFilter(e.target.value)}
-                  placeholder="Buscar patrimônio ou placa..."
-                  className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
-              </div>
-            </div>
+          <div className="space-y-4">
+            <button
+              type="button"
+              onClick={() => setWorkshopModalOpen(true)}
+              className="w-full bg-amber-600 hover:bg-amber-700 text-white font-bold py-3 px-4 rounded-xl shadow flex items-center justify-center gap-2 text-sm cursor-pointer"
+            >
+              <Wrench className="w-5 h-5 shrink-0" />
+              <span>Registrar Chegada p/ Oficina (Prancha / Reboque / Defeito)</span>
+            </button>
 
-            <div className="divide-y divide-slate-200">
-              {filteredMachines.length === 0 ? (
-                <p className="p-6 text-center text-sm text-slate-500">
-                  Nenhum equipamento ou veículo cadastrado.
-                </p>
-              ) : (
-                filteredMachines.map((maq) => (
-                  <div
-                    key={maq.id}
-                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70"
-                  >
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-xs font-semibold text-slate-700">
-                          {maq.codigo}
-                        </span>
-                        <span className="text-slate-300">·</span>
-                        <span className="font-semibold text-sm text-slate-900">{maq.nome}</span>
-                      </div>
-                      <p className="text-xs text-slate-500">
-                        {maq.placa && maq.placa !== 'S/ Placa' && (
-                          <>
-                            <span className="font-mono">{maq.placa}</span> ·{' '}
-                          </>
-                        )}
-                        {maq.marca ? `${maq.marca} · ` : ''}
-                        {maq.categoria} ·{' '}
-                        {getTipoPatrimonioFromMachine(maq) === 'maquina'
-                          ? 'Horímetro'
-                          : 'KM'}
-                        : <span className="font-mono tabular-nums">{maq.horimetro}</span>
-                      </p>
-                      <p className="text-xs">
-                        {maq.status === 'obra' ? (
-                          <span className="font-semibold text-amber-700">
-                            Em obra: {maq.destinoAtual || maq.obraPadrao} · Condutor:{' '}
-                            {maq.motoristaAtual || maq.responsavel || '—'}
-                          </span>
-                        ) : (
-                          <span className="font-semibold text-emerald-700">
-                            Disponível no pátio
-                            {maq.responsavel ? ` · Resp.: ${maq.responsavel}` : ''}
-                          </span>
-                        )}
-                      </p>
-                    </div>
+            <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+              <div className="p-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-semibold text-slate-900">
+                    Movimentação de frota e máquinas
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Registre saída para obra com motorista e destino, ou retorno ao pátio
+                  </p>
+                </div>
+                <div className="relative w-full sm:w-64">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="search"
+                    value={fleetFilter}
+                    onChange={(e) => setFleetFilter(e.target.value)}
+                    placeholder="Buscar patrimônio ou placa..."
+                    className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+              </div>
 
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => openMachineMovement(maq)}
-                      className={`min-h-[44px] px-4 py-2 rounded-lg text-xs font-semibold text-white flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
-                        maq.status === 'patio'
-                          ? 'bg-blue-600 hover:bg-blue-700'
-                          : 'bg-emerald-600 hover:bg-emerald-700'
+              <div className="divide-y divide-slate-200">
+                {filteredMachines.length === 0 ? (
+                  <p className="p-6 text-center text-sm text-slate-500">
+                    Nenhum equipamento ou veículo cadastrado.
+                  </p>
+                ) : (
+                  filteredMachines.map((maq) => (
+                    <div
+                      key={maq.id}
+                      className={`p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                        maq.emManutencao ? 'bg-amber-50/40' : 'hover:bg-slate-50/70'
                       }`}
                     >
-                      <ArrowLeftRight className="w-4 h-4" />
-                      <span>
-                        {maq.status === 'patio'
-                          ? 'Registrar Saída p/ Obra'
-                          : 'Registrar Retorno ao Pátio'}
-                      </span>
-                    </button>
-                  </div>
-                ))
-              )}
-            </div>
-          </section>
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-xs font-semibold text-slate-700">
+                            {maq.codigo}
+                          </span>
+                          <span className="text-slate-300">·</span>
+                          <span className="font-semibold text-sm text-slate-900">{maq.nome}</span>
+                          {maq.emManutencao && (
+                            <span className="px-2 py-0.5 rounded bg-red-100 text-red-800 border border-red-200 text-[11px] font-bold inline-flex items-center gap-1">
+                              <Lock className="w-3 h-3" />
+                              <span>Oficina / Bloqueado</span>
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-500">
+                          {maq.placa && maq.placa !== 'S/ Placa' && (
+                            <>
+                              <span className="font-mono">{maq.placa}</span> ·{' '}
+                            </>
+                          )}
+                          {maq.marca ? `${maq.marca} · ` : ''}
+                          {maq.categoria} ·{' '}
+                          {getTipoPatrimonioFromMachine(maq) === 'maquina' ? 'Horímetro' : 'KM'}:{' '}
+                          <span className="font-mono tabular-nums">{maq.horimetro}</span>
+                        </p>
+                        {maq.emManutencao ? (
+                          <div className="text-xs text-red-700 space-y-0.5">
+                            <p className="font-semibold">
+                              {maq.manutencaoModalidade || 'Em manutenção na oficina'}
+                              {maq.manutencaoOrigem ? ` · Origem: ${maq.manutencaoOrigem}` : ''}
+                              {maq.manutencaoTransporte && maq.manutencaoTransporte !== 'N/A'
+                                ? ` · Prancha/Guincho: ${maq.manutencaoTransporte}`
+                                : ''}
+                            </p>
+                            {maq.manutencaoDefeito && (
+                              <p className="text-slate-700">Defeito: {maq.manutencaoDefeito}</p>
+                            )}
+                          </div>
+                        ) : (
+                          <p className="text-xs">
+                            {maq.status === 'obra' ? (
+                              <span className="font-semibold text-amber-700">
+                                Em obra: {maq.destinoAtual || maq.obraPadrao} · Condutor:{' '}
+                                {maq.motoristaAtual || maq.responsavel || '—'}
+                              </span>
+                            ) : (
+                              <span className="font-semibold text-emerald-700">
+                                Disponível no pátio
+                                {maq.responsavel ? ` · Resp.: ${maq.responsavel}` : ''}
+                              </span>
+                            )}
+                          </p>
+                        )}
+                      </div>
+
+                      {maq.emManutencao ? (
+                        <button
+                          type="button"
+                          disabled
+                          title="Saída bloqueada até liberação da Administração"
+                          className="min-h-[44px] px-4 py-2 rounded-lg text-xs font-semibold text-red-700 bg-red-100 border border-red-200 flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-not-allowed"
+                        >
+                          <Lock className="w-4 h-4" />
+                          <span>Bloqueado (Oficina)</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => openMachineMovement(maq)}
+                          className={`min-h-[44px] px-4 py-2 rounded-lg text-xs font-semibold text-white flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
+                            maq.status === 'patio'
+                              ? 'bg-blue-600 hover:bg-blue-700'
+                              : 'bg-emerald-600 hover:bg-emerald-700'
+                          }`}
+                        >
+                          <ArrowLeftRight className="w-4 h-4" />
+                          <span>
+                            {maq.status === 'patio'
+                              ? 'Registrar Saída p/ Obra'
+                              : 'Registrar Retorno ao Pátio'}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+            </section>
+          </div>
         )}
 
         {/* TAB 3: TERCEIROS & VISITANTES */}
@@ -1371,6 +1480,148 @@ export function PorteiroConsole({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Workshop Arrival Modal (Prancha / Reboque / Defeito) */}
+      {workshopModalOpen && (
+        <div
+          className="no-print fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-2xl">
+            <div className="flex justify-between items-center border-b border-slate-200 pb-3">
+              <h3 className="font-bold text-slate-900 flex items-center gap-2">
+                <Wrench className="w-5 h-5 text-amber-600 shrink-0" />
+                <span>Entrada para Oficina / Manutenção</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setWorkshopModalOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitWorkshopArrival} className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Nº de Patrimônio / Placa:
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Ex: PAT-002 ou Placa"
+                  value={workshopForm.patrimonioOuPlaca}
+                  onChange={(e) =>
+                    setWorkshopForm({
+                      ...workshopForm,
+                      patrimonioOuPlaca: e.target.value.toUpperCase(),
+                    })
+                  }
+                  className="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm font-mono uppercase focus:outline-none focus:ring-2 focus:ring-amber-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Como chegou na portaria?
+                </label>
+                <select
+                  required
+                  value={workshopForm.modalidade}
+                  onChange={(e) =>
+                    setWorkshopForm({ ...workshopForm, modalidade: e.target.value })
+                  }
+                  className="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                >
+                  <option value="Embarcada (Carreta Prancha)">
+                    Embarcada (Carreta Prancha)
+                  </option>
+                  <option value="Rebocada (Guincho / Cambão)">
+                    Rebocada (Guincho / Cambão)
+                  </option>
+                  <option value="Rodando com Defeito">
+                    Rodando por meios próprios (com defeito)
+                  </option>
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Obra / Pátio de Origem:
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Ex: Obra BR-153 / Pátio Sul"
+                    value={workshopForm.origem}
+                    onChange={(e) => setWorkshopForm({ ...workshopForm, origem: e.target.value })}
+                    className="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Placa Prancha / Guincho:
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Opcional (Ex: XYZ-9988)"
+                    value={workshopForm.transportePlaca}
+                    onChange={(e) =>
+                      setWorkshopForm({
+                        ...workshopForm,
+                        transportePlaca: e.target.value.toUpperCase(),
+                      })
+                    }
+                    className="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm font-mono uppercase focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Horímetro / KM (Deixe 0 se painel apagado):
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={workshopForm.horimetro}
+                  onChange={(e) =>
+                    setWorkshopForm({ ...workshopForm, horimetro: e.target.value })
+                  }
+                  className="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm font-mono focus:outline-none focus:ring-2 focus:ring-amber-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Defeito Relatado / Observação Visual:
+                </label>
+                <textarea
+                  rows={2}
+                  required
+                  placeholder="Ex: Vazamento hidráulico, motor falhando, pneu estourado..."
+                  value={workshopForm.defeito}
+                  onChange={(e) => setWorkshopForm({ ...workshopForm, defeito: e.target.value })}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={busy}
+                className="w-full bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white font-bold py-3 rounded-xl shadow text-sm cursor-pointer"
+              >
+                {busy
+                  ? 'Registrando...'
+                  : 'Confirmar Entrada e Bloquear p/ Oficina'}
+              </button>
+            </form>
+          </div>
         </div>
       )}
 

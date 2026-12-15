@@ -427,6 +427,24 @@ export function subscribeAppState(
             motoristaAtual: v.motoristaAtual ? String(v.motoristaAtual) : null,
             destinoAtual: v.destinoAtual ? String(v.destinoAtual) : null,
             ultimoMovimentoEm: tsToIso(v.ultimoMovimentoEm),
+            emManutencao: v.emManutencao === true,
+            manutencaoModalidade:
+              typeof v.manutencaoModalidade === 'string' && v.manutencaoModalidade
+                ? v.manutencaoModalidade
+                : undefined,
+            manutencaoOrigem:
+              typeof v.manutencaoOrigem === 'string' && v.manutencaoOrigem
+                ? v.manutencaoOrigem
+                : undefined,
+            manutencaoTransporte:
+              typeof v.manutencaoTransporte === 'string' && v.manutencaoTransporte
+                ? v.manutencaoTransporte
+                : undefined,
+            manutencaoDefeito:
+              typeof v.manutencaoDefeito === 'string' && v.manutencaoDefeito
+                ? v.manutencaoDefeito
+                : undefined,
+            manutencaoEm: tsToIso(v.manutencaoEm),
           };
         });
         emit();
@@ -2116,6 +2134,11 @@ export async function moveMachineGateFs(
   const batch = writeBatch(db);
 
   if (machine.status === 'patio') {
+    if (machine.emManutencao) {
+      throw new Error(
+        'Equipamento bloqueado para oficina/manutenção. Solicite liberação da Administração.'
+      );
+    }
     const motorista = cleanStr(payload.motorista || '', 100);
     const destinoObra = cleanStr(payload.destinoObra || '', 120) || machine.obraPadrao;
     if (motorista.length < 2) {
@@ -2159,6 +2182,156 @@ export async function moveMachineGateFs(
       user
     );
   }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `machines/${machine.id}`);
+  }
+}
+
+function parseNumericReading(val: string): number {
+  const cleaned = val.replace(/[^0-9.,]/g, '').replace(/\./g, '').replace(',', '.');
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? num : 0;
+}
+
+export async function registerWorkshopArrivalGateFs(
+  user: AuthUser,
+  existingMachines: Machine[],
+  input: {
+    patrimonioOuPlaca: string;
+    modalidade: string;
+    origem: string;
+    transportePlaca: string;
+    horimetro: string;
+    defeito: string;
+  }
+): Promise<{ codigo: string; isNew: boolean }> {
+  const cod = cleanStr(input.patrimonioOuPlaca, 40).toUpperCase();
+  const modalidade = cleanStr(input.modalidade, 80) || 'Embarcada (Carreta Prancha)';
+  const origem = cleanStr(input.origem, 100);
+  const transportePlaca = cleanStr(input.transportePlaca, 30).toUpperCase() || 'N/A';
+  const defeito = cleanStr(input.defeito, 240);
+  const rawHorimetro = cleanStr(input.horimetro, 30) || '0';
+
+  if (cod.length < 2 || origem.length < 2 || defeito.length < 2) {
+    throw new Error('Informe o nº de patrimônio/placa, origem e defeito relatado.');
+  }
+
+  const matched = existingMachines.find(
+    (m) =>
+      m.codigo.toUpperCase() === cod ||
+      m.placa.toUpperCase() === cod ||
+      m.qrCode.toUpperCase() === cod ||
+      matchesTrailingCode(m.qrCode, cod) ||
+      matchesTrailingCode(m.codigo, cod)
+  );
+
+  const batch = writeBatch(db);
+  const details = `${cod} · Chegada: ${modalidade} | Origem: ${origem} | Prancha/Guincho: ${transportePlaca} | Defeito: ${defeito}`;
+
+  if (matched) {
+    const currentNum = parseNumericReading(matched.horimetro);
+    const incomingNum = parseNumericReading(rawHorimetro);
+    const nextHorimetro =
+      incomingNum > currentNum && rawHorimetro !== '0' ? rawHorimetro : matched.horimetro;
+
+    batch.update(doc(db, 'machines', matched.id), {
+      status: 'patio',
+      motoristaAtual: null,
+      destinoAtual: null,
+      horimetro: nextHorimetro,
+      ultimoMovimentoEm: serverTimestamp(),
+      emManutencao: true,
+      manutencaoModalidade: modalidade,
+      manutencaoOrigem: origem,
+      manutencaoTransporte: transportePlaca,
+      manutencaoDefeito: defeito,
+      manutencaoEm: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    addAuditEntryToBatch(
+      batch,
+      'frota',
+      'Entrada Oficina / Manutenção',
+      `${matched.codigo} · ${matched.nome} (${matched.placa})`,
+      details,
+      user
+    );
+
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `machines/${matched.id}`);
+    }
+    return { codigo: matched.codigo, isNew: false };
+  }
+
+  const qrCode = nextCode(
+    'MAQ',
+    existingMachines.map((m) => m.qrCode),
+    2001
+  );
+  const maqId = makeDocId('maq');
+  const codigoFinal = cod.slice(0, 30);
+
+  batch.set(doc(db, 'machines', maqId), {
+    qrCode,
+    codigo: codigoFinal,
+    nome: cleanStr(`Recebido p/ Oficina (Origem: ${origem})`, 120),
+    placa: 'VERIFICAR',
+    categoria: 'Manutenção / Oficina',
+    obraPadrao: origem,
+    horimetro: rawHorimetro,
+    status: 'patio',
+    motoristaAtual: null,
+    destinoAtual: null,
+    ultimoMovimentoEm: serverTimestamp(),
+    emManutencao: true,
+    manutencaoModalidade: modalidade,
+    manutencaoOrigem: origem,
+    manutencaoTransporte: transportePlaca,
+    manutencaoDefeito: defeito,
+    manutencaoEm: serverTimestamp(),
+    createdBy: user.id,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  addAuditEntryToBatch(
+    batch,
+    'frota',
+    'Entrada Oficina / Manutenção (Provisório)',
+    `${codigoFinal} (${qrCode})`,
+    details,
+    user
+  );
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `machines/${maqId}`);
+  }
+  return { codigo: codigoFinal, isNew: true };
+}
+
+export async function releaseMachineFromWorkshopFs(
+  user: AuthUser,
+  machine: Machine
+): Promise<void> {
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'machines', machine.id), {
+    emManutencao: false,
+    updatedAt: serverTimestamp(),
+  });
+  addAuditEntryToBatch(
+    batch,
+    'frota',
+    'Liberação de Oficina / Manutenção',
+    `${machine.codigo} · ${machine.nome} (${machine.placa})`,
+    'Equipamento liberado pela Administração para operação normal',
+    user
+  );
 
   try {
     await batch.commit();

@@ -4,6 +4,7 @@ import {
   Activity,
   Building2,
   Camera,
+  CheckCircle2,
   Database,
   Download,
   FileText,
@@ -11,6 +12,7 @@ import {
   IdCard,
   ImagePlus,
   KeyRound,
+  Lock,
   LogOut,
   PackageCheck,
   Pencil,
@@ -55,6 +57,7 @@ import {
   deletePartReleaseFs,
   deleteVisitorFs,
   nextNfNumber,
+  releaseMachineFromWorkshopFs,
   saveCompanyBrandingFs,
   seedDemoDataFs,
   toggleOperatorActiveFs,
@@ -1286,6 +1289,18 @@ export function AdminDashboard({
       notify('ok', `${maq.codigo} removido da frota ativa.`);
     } catch (err) {
       handleActionError(err, 'Erro ao remover equipamento.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleReleaseFromWorkshop(maq: Machine) {
+    setSubmitting(true);
+    try {
+      await releaseMachineFromWorkshopFs(user, maq);
+      notify('ok', `${maq.codigo} liberado da oficina e disponível no pátio.`);
+    } catch (err) {
+      handleActionError(err, 'Erro ao liberar equipamento da oficina.');
     } finally {
       setSubmitting(false);
     }
@@ -2709,6 +2724,25 @@ export function AdminDashboard({
                 </form>
               </section>
 
+              {state.machines.some((m) => m.emManutencao) && (
+                <section className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-2.5 text-amber-900">
+                    <Wrench className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                    <div className="text-xs sm:text-sm">
+                      <strong className="font-bold">
+                        {state.machines.filter((m) => m.emManutencao).length}{' '}
+                        {state.machines.filter((m) => m.emManutencao).length === 1
+                          ? 'equipamento bloqueado para Oficina / Manutenção'
+                          : 'equipamentos bloqueados para Oficina / Manutenção'}
+                      </strong>
+                      <p className="text-xs text-amber-800 mt-0.5">
+                        A saída pela portaria permanece bloqueada até você clicar em &ldquo;Liberar Oficina&rdquo; na tabela abaixo.
+                      </p>
+                    </div>
+                  </div>
+                </section>
+              )}
+
               <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
                 <div className="p-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <h3 className="text-sm font-semibold text-slate-900">
@@ -2739,7 +2773,14 @@ export function AdminDashboard({
                     </thead>
                     <tbody className="divide-y divide-slate-200 text-sm">
                       {filteredMachines.map((maq) => (
-                        <tr key={maq.id} className="hover:bg-slate-50/80">
+                        <tr
+                          key={maq.id}
+                          className={
+                            maq.emManutencao
+                              ? 'bg-amber-50/40 hover:bg-amber-50/70'
+                              : 'hover:bg-slate-50/80'
+                          }
+                        >
                           <td className="py-2.5 px-4 whitespace-nowrap">
                             <div className="font-mono text-xs font-semibold text-slate-900">
                               {maq.codigo}
@@ -2747,7 +2788,15 @@ export function AdminDashboard({
                             <div className="font-mono text-xs text-slate-400">{maq.qrCode}</div>
                           </td>
                           <td className="py-2.5 px-4">
-                            <div className="font-medium text-slate-900">{maq.nome}</div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-medium text-slate-900">{maq.nome}</span>
+                              {maq.emManutencao && (
+                                <span className="px-2 py-0.5 rounded bg-red-100 text-red-800 border border-red-200 text-[10px] font-bold inline-flex items-center gap-1">
+                                  <Lock className="w-3 h-3" />
+                                  <span>Oficina</span>
+                                </span>
+                              )}
+                            </div>
                             <div className="text-xs text-slate-500">
                               {maq.placa && maq.placa !== 'S/ Placa' && (
                                 <>
@@ -2759,26 +2808,60 @@ export function AdminDashboard({
                             </div>
                           </td>
                           <td className="py-2.5 px-4 text-xs">
-                            <div
-                              className={
-                                maq.status === 'obra'
-                                  ? 'font-semibold text-amber-700'
-                                  : 'font-semibold text-emerald-700'
-                              }
-                            >
-                              {maq.status === 'obra' ? 'Em obra externa' : 'No pátio'}
-                            </div>
-                            <div className="text-slate-500 mt-0.5">
-                              {maq.status === 'obra'
-                                ? `${maq.destinoAtual || maq.obraPadrao} · Condutor: ${maq.motoristaAtual || maq.responsavel || '—'}`
-                                : `${maq.obraPadrao}${maq.responsavel ? ` · Resp.: ${maq.responsavel}` : ''}`}
-                            </div>
+                            {maq.emManutencao ? (
+                              <div>
+                                <div className="font-bold text-red-700">
+                                  Bloqueado para Oficina / Manutenção
+                                </div>
+                                <div className="text-slate-600 mt-0.5">
+                                  {maq.manutencaoModalidade || 'Manutenção'}
+                                  {maq.manutencaoOrigem ? ` · Origem: ${maq.manutencaoOrigem}` : ''}
+                                  {maq.manutencaoTransporte && maq.manutencaoTransporte !== 'N/A'
+                                    ? ` · Prancha: ${maq.manutencaoTransporte}`
+                                    : ''}
+                                </div>
+                                {maq.manutencaoDefeito && (
+                                  <div className="text-slate-700 mt-0.5">
+                                    Defeito: {maq.manutencaoDefeito}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <>
+                                <div
+                                  className={
+                                    maq.status === 'obra'
+                                      ? 'font-semibold text-amber-700'
+                                      : 'font-semibold text-emerald-700'
+                                  }
+                                >
+                                  {maq.status === 'obra' ? 'Em obra externa' : 'No pátio'}
+                                </div>
+                                <div className="text-slate-500 mt-0.5">
+                                  {maq.status === 'obra'
+                                    ? `${maq.destinoAtual || maq.obraPadrao} · Condutor: ${maq.motoristaAtual || maq.responsavel || '—'}`
+                                    : `${maq.obraPadrao}${maq.responsavel ? ` · Resp.: ${maq.responsavel}` : ''}`}
+                                </div>
+                              </>
+                            )}
                           </td>
                           <td className="py-2.5 px-4 font-mono text-xs text-slate-700 whitespace-nowrap tabular-nums">
                             {maq.horimetro}
                           </td>
                           <td className="py-2.5 px-4 text-right whitespace-nowrap">
                             <div className="inline-flex items-center gap-2">
+                              {maq.emManutencao && (
+                                <button
+                                  type="button"
+                                  disabled={submitting}
+                                  onClick={() => handleReleaseFromWorkshop(maq)}
+                                  title="Liberar equipamento da oficina para operação"
+                                  className="px-2.5 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  <span>Liberar Oficina</span>
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => {

@@ -166,7 +166,7 @@ service cloud.firestore {
 
     function isValidMachine(data) {
       return data.keys().hasAll(['qrCode', 'codigo', 'nome', 'placa', 'categoria', 'obraPadrao', 'horimetro', 'status', 'motoristaAtual', 'destinoAtual', 'ultimoMovimentoEm', 'createdBy', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['qrCode', 'codigo', 'nome', 'placa', 'categoria', 'marca', 'responsavel', 'obraPadrao', 'horimetro', 'status', 'motoristaAtual', 'destinoAtual', 'ultimoMovimentoEm', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['qrCode', 'codigo', 'nome', 'placa', 'categoria', 'marca', 'responsavel', 'obraPadrao', 'horimetro', 'status', 'motoristaAtual', 'destinoAtual', 'ultimoMovimentoEm', 'emManutencao', 'manutencaoModalidade', 'manutencaoOrigem', 'manutencaoTransporte', 'manutencaoDefeito', 'manutencaoEm', 'createdBy', 'createdAt', 'updatedAt'])
         && data.qrCode is string && data.qrCode.size() >= 5 && data.qrCode.size() <= 20 && data.qrCode.matches('^MAQ-[0-9]{1,10}$')
         && data.codigo is string && data.codigo.size() >= 2 && data.codigo.size() <= 30
         && data.nome is string && data.nome.size() >= 2 && data.nome.size() <= 120
@@ -180,6 +180,12 @@ service cloud.firestore {
         && (data.motoristaAtual == null || (data.motoristaAtual is string && data.motoristaAtual.size() <= 100))
         && (data.destinoAtual == null || (data.destinoAtual is string && data.destinoAtual.size() <= 120))
         && (data.ultimoMovimentoEm == null || data.ultimoMovimentoEm is timestamp)
+        && (!('emManutencao' in data) || data.emManutencao is bool)
+        && (!('manutencaoModalidade' in data) || (data.manutencaoModalidade is string && data.manutencaoModalidade.size() <= 80))
+        && (!('manutencaoOrigem' in data) || (data.manutencaoOrigem is string && data.manutencaoOrigem.size() <= 100))
+        && (!('manutencaoTransporte' in data) || (data.manutencaoTransporte is string && data.manutencaoTransporte.size() <= 30))
+        && (!('manutencaoDefeito' in data) || (data.manutencaoDefeito is string && data.manutencaoDefeito.size() <= 240))
+        && (!('manutencaoEm' in data) || data.manutencaoEm == null || data.manutencaoEm is timestamp)
         && isValidId(data.createdBy)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -443,8 +449,16 @@ service cloud.firestore {
         && incoming().status == 'patio'
         && incoming().motoristaAtual == null
         && incoming().destinoAtual == null
-        && incoming().ultimoMovimentoEm == null
-        && isAdmin();
+        && (
+          (isAdmin() && incoming().ultimoMovimentoEm == null)
+          ||
+          (
+            isAuthorizedOperator()
+            && incoming().emManutencao == true
+            && incoming().manutencaoEm == request.time
+            && incoming().ultimoMovimentoEm == request.time
+          )
+        );
 
       allow update: if isSignedIn()
         && isValidId(machineId)
@@ -455,10 +469,11 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && isAuthorizedOperator()
         && (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['codigo', 'nome', 'placa', 'categoria', 'marca', 'responsavel', 'obraPadrao', 'horimetro', 'status', 'motoristaAtual', 'destinoAtual', 'ultimoMovimentoEm', 'updatedAt']))
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['codigo', 'nome', 'placa', 'categoria', 'marca', 'responsavel', 'obraPadrao', 'horimetro', 'status', 'motoristaAtual', 'destinoAtual', 'ultimoMovimentoEm', 'emManutencao', 'manutencaoModalidade', 'manutencaoOrigem', 'manutencaoTransporte', 'manutencaoDefeito', 'manutencaoEm', 'updatedAt']))
           ||
           (
             existing().status == 'patio'
+            && (!('emManutencao' in existing()) || existing().emManutencao == false)
             && incoming().status == 'obra'
             && incoming().motoristaAtual is string && incoming().motoristaAtual.size() >= 2
             && incoming().destinoAtual is string && incoming().destinoAtual.size() >= 2
@@ -473,6 +488,16 @@ service cloud.firestore {
             && incoming().destinoAtual == null
             && incoming().ultimoMovimentoEm == request.time
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'motoristaAtual', 'destinoAtual', 'horimetro', 'ultimoMovimentoEm', 'updatedAt'])
+          )
+          ||
+          (
+            incoming().status == 'patio'
+            && incoming().motoristaAtual == null
+            && incoming().destinoAtual == null
+            && incoming().emManutencao == true
+            && incoming().manutencaoEm == request.time
+            && incoming().ultimoMovimentoEm == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'motoristaAtual', 'destinoAtual', 'horimetro', 'ultimoMovimentoEm', 'emManutencao', 'manutencaoModalidade', 'manutencaoOrigem', 'manutencaoTransporte', 'manutencaoDefeito', 'manutencaoEm', 'updatedAt'])
           )
         );
 
